@@ -1,0 +1,72 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    name: MSBuild x64 (Release & Debug) + Smoke Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Python (stdlib only)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Release & Debug x64 (8/8, 0 error, 0 C4828)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $relDir = Join-Path $env:RUNNER_TEMP "build-rel"
+          $dbgDir = Join-Path $env:RUNNER_TEMP "build-dbg"
+          New-Item -ItemType Directory -Force -Path $relDir, $dbgDir | Out-Null
+
+          foreach ($item in @(
+              @{ Config = "Release"; Out = "$relDir\"; Pattern = "*.exe" },
+              @{ Config = "Debug";   Out = "$dbgDir\"; Pattern = "*-gd.exe" }
+          )) {
+              $cfg = $item.Config
+              $log = Join-Path $env:RUNNER_TEMP "msbuild_$cfg.log"
+              & msbuild src/src.sln -m -nologo -v:m "-p:Configuration=$cfg" "-p:Platform=x64" "-p:OutDir=$($item.Out)" | Tee-Object -FilePath $log
+              if ($LASTEXITCODE -ne 0) {
+                  throw "MSBuild $cfg x64 failed with exit code $LASTEXITCODE"
+              }
+              $exeCount = (Get-ChildItem -Path $item.Out -Filter $item.Pattern -File).Count
+              $errs  = (Select-String -Path $log -Pattern ':\s*error\s+[A-Z]+\d+').Count
+              $c4828 = (Select-String -Path $log -Pattern 'C4828').Count
+              Write-Host "$cfg x64: exes=$exeCount/8, errors=$errs, C4828=$c4828"
+              if ($exeCount -ne 8 -or $errs -ne 0 -or $c4828 -ne 0) {
+                  throw "$cfg x64 check failed: expected 8 exes, 0 errors, 0 C4828"
+              }
+          }
+
+      - name: Run 8-module end-to-end smoke & quantitative regression tests
+        shell: pwsh
+        run: |
+          $relDir = Join-Path $env:RUNNER_TEMP "build-rel"
+          pwsh -NoProfile -File tests/smoke.ps1 -BinDir $relDir
+
+      - name: Verify tracked bin directory untouched
+        shell: pwsh
+        run: |
+          $dirty = git status --porcelain -- bin/
+          if (-not [string]::IsNullOrWhiteSpace($dirty)) {
+              throw "bin/ was modified during CI:`n$dirty"
+          }

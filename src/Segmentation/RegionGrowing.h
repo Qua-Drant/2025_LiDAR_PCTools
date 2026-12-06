@@ -33,7 +33,7 @@ public:
 
 	~RegionGrowing();
 
-	// 执行区域生长算法的API
+	// 鎵ц鍖哄煙鐢熼暱绠楁硶鐨凙PI
 	int doRegionGrowing(vector<vector<int>>& clusters, vector<int>& unclustered);
 
 private:

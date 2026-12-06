@@ -1,62 +1,58 @@
-﻿// PCRegistration.cpp : 此文件包含 "main" 函数。程序执行将在此处开始并结束。
+﻿#include "../common/cli_utils.h"
 
-
+#include <algorithm>
+#include <cmath>
 #include <iostream>
-#include <string>
+#include <limits>
 #include <numeric>
+#include <random>
+#include <string>
 #include <Eigen/Eigenvalues>
-#include <pcl/point_types.h>
+#include <pcl/features/normal_3d.h>
+#include <pcl/features/pfh.h>
+#include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/kdtree/kdtree_flann.h>
-
-#include <pcl/visualization/pcl_visualizer.h>
-#include <pcl/visualization/cloud_viewer.h>
-
-#include <pcl/features/normal_3d.h>
-#include <pcl/filters/voxel_grid.h>
-#include <pcl/features/pfh.h>
+#include <pcl/point_types.h>
 #include <pcl/registration/correspondence_estimation.h>
-
+#include <pcl/visualization/cloud_viewer.h>
+#include <pcl/visualization/pcl_visualizer.h>
 
 using namespace std;
 using namespace pcl;
 using namespace Eigen;
 
-
 int solveTransform(const PointCloud<PointXYZ>::Ptr& cloud_target,	// 待配准点云
 	const PointCloud<PointXYZ>::Ptr& cloud_source,	// 参考点云
 	MatrixXd& R, VectorXd& T)
 {
-	MatrixXd matrix_target = MatrixXd(3, cloud_target->size()); // 将Pointcloud用矩阵表示，方便后续计算
-	MatrixXd matrix_source = MatrixXd(3, cloud_source->size());
-	for (int i = 0; i < cloud_target->size(); i++)
+	if (!cloud_target || !cloud_source || cloud_target->size() < 3 || cloud_target->size() != cloud_source->size())
+		return 0;
+
+	const size_t n = cloud_target->size();
+	MatrixXd matrix_target(3, n);
+	MatrixXd matrix_source(3, n);
+	for (size_t i = 0; i < n; i++)
 		matrix_target.col(i) = Vector3d(cloud_target->points[i].x, cloud_target->points[i].y, cloud_target->points[i].z);
-	for (int i = 0; i < cloud_source->size(); i++)
+	for (size_t i = 0; i < n; i++)
 		matrix_source.col(i) = Vector3d(cloud_source->points[i].x, cloud_source->points[i].y, cloud_source->points[i].z);
 
-	int nsize = matrix_target.cols(); // 点云大小
-
-	// 求点云中心并移到中心点
 	VectorXd meanT = matrix_target.rowwise().mean();
 	VectorXd meanS = matrix_source.rowwise().mean();
-	MatrixXd ReT = matrix_target.colwise() - meanT; // 计算均值
+	MatrixXd ReT = matrix_target.colwise() - meanT;
 	MatrixXd ReS = matrix_source.colwise() - meanS;
 
-	// 求解旋转矩阵	
-	MatrixXd H = ReT * ReS.transpose(); // 计算协方差矩阵
-	JacobiSVD<MatrixXd> svd(H, ComputeFullU | ComputeFullV); // 奇异值分解
+	MatrixXd H = ReT * ReS.transpose();
+	JacobiSVD<MatrixXd> svd(H, ComputeFullU | ComputeFullV);
 	MatrixXd U = svd.matrixU();
 	MatrixXd V = svd.matrixV();
 
-	float det = (U * V.transpose()).determinant(); // 计算行列式
-	Vector3d diagVec(1.0, 1.0, det); // 构造对角矩阵
-	R = V * diagVec.asDiagonal() * U.transpose(); // 计算旋转矩阵
-
-	T = meanS - R * meanT; // 计算平移向量
-
+	double det = ((V * U.transpose()).determinant() < 0.0) ? -1.0 : 1.0;
+	Vector3d diagVec(1.0, 1.0, det);
+	R = V * diagVec.asDiagonal() * U.transpose();
+	T = meanS - R * meanT;
 	return 1;
 }
-
 
 void estimateKeypoints(const PointCloud<PointXYZ>::Ptr& cloud,
 	const float& curvature_threshold,
@@ -64,71 +60,73 @@ void estimateKeypoints(const PointCloud<PointXYZ>::Ptr& cloud,
 	const PointCloud<Normal>::Ptr& normals,
 	PointCloud<PointXYZ>::Ptr& keypoints)
 {
-	// 根据曲率大小选取关键点
-	for (int i = 0; i < cloud->size(); i++)
+	keypoints->clear();
+	for (size_t i = 0; i < cloud->size() && i < normals->size(); i++)
 	{
-		if (normals->points[i].curvature > curvature_threshold)
+		if (std::isfinite(normals->points[i].curvature) && normals->points[i].curvature > curvature_threshold)
 			keypoints->push_back(cloud->points[i]);
 	}
+	if (keypoints->empty())
+		return;
 
-	// 对初始的关键点进行降采样，以避免关键点过于密集
-	// 用VoxelGrid对其进行降采样
+	PointCloud<PointXYZ> filtered;
 	VoxelGrid<PointXYZ> voxel;
 	voxel.setInputCloud(keypoints);
 	voxel.setLeafSize(keypoint_resolution, keypoint_resolution, keypoint_resolution);
-	voxel.filter(*keypoints); // 进行降采样
+	voxel.filter(filtered);
+	*keypoints = std::move(filtered);
 }
-
 
 void computePFHFeatures(const PointCloud<PointXYZ>::Ptr& cloud,
 	const PointCloud<Normal>::Ptr& normals,
 	const PointCloud<PointXYZ>::Ptr& keypoints,
-	const float& k,
+	const int& k,
 	PointCloud<PFHSignature125>::Ptr& features)
 {
-	// 调用PCL的接口，计算关键点处的点特征直方图PFH
-	features->resize(0);
-	// 遍历keypoints，为keypoints中的每个点计算其点特征直方图
+	features->clear();
 	search::KdTree<PointXYZ>::Ptr tree(new search::KdTree<PointXYZ>());
 	tree->setInputCloud(cloud);
-	for (int i = 0; i < keypoints->size(); i++)
+	PFHEstimation<PointXYZ, Normal, PFHSignature125> pfh_estimation;
+	for (size_t i = 0; i < keypoints->size(); i++)
 	{
-		PointXYZ search_p = (*keypoints)[i];
+		const PointXYZ& search_p = (*keypoints)[i];
 		vector<int> nb_indices;
 		vector<float> nb_distances;
-		tree->nearestKSearch(search_p, k, nb_indices, nb_distances); // 计算k近邻
+		if (tree->nearestKSearch(search_p, k, nb_indices, nb_distances) <= 0)
+			continue;
 
-		PFHEstimation<PointXYZ, Normal, PFHSignature125> pfh_estimation;
 		VectorXf f(125);
-		pfh_estimation.computePointPFHSignature(
-			*cloud,
-			*normals,
-			nb_indices,
-			5,
-			f);
+		pfh_estimation.computePointPFHSignature(*cloud, *normals, nb_indices, 5, f);
 
 		PFHSignature125 f125;
 		for (int j = 0; j < 125; j++)
-			f125.histogram[j] = f(j); // 将计算得到的PFH特征值存入f125中
-		features->push_back(f125); // 将PFH特征值存入features中
+			f125.histogram[j] = f(j);
+		features->push_back(f125);
 	}
 }
-
 
 void transformPointCloud(const PointCloud<PointXYZ>::Ptr& cloud_in,
 	PointCloud<PointXYZ>::Ptr& cloud_out,
 	const MatrixXd& R, const VectorXd& T)
 {
-	cloud_out = PointCloud<PointXYZ>::Ptr(new PointCloud<PointXYZ>());
-	for (int i = 0; i < cloud_in->size(); i++)
+	Matrix3d R3 = R.block<3, 3>(0, 0);
+	Vector3d T3 = T.head<3>();
+	PointCloud<PointXYZ>::Ptr result(new PointCloud<PointXYZ>());
+	result->points.reserve(cloud_in->size());
+	for (size_t i = 0; i < cloud_in->size(); i++)
 	{
-		MatrixXd matrix_p(3, 1);
-		matrix_p.col(0) = Vector3d(cloud_in->points[i].x, cloud_in->points[i].y, cloud_in->points[i].z);
-		VectorXd p_transformed = R * matrix_p + T; // 计算变换后的点
-		cloud_out->push_back(PointXYZ(p_transformed(0), p_transformed(1), p_transformed(2))); // 将变换后的点存入cloud_out中
+		Vector3d p(cloud_in->points[i].x, cloud_in->points[i].y, cloud_in->points[i].z);
+		Vector3d pt = R3 * p + T3;
+		result->points.emplace_back(
+			static_cast<float>(pt(0)),
+			static_cast<float>(pt(1)),
+			static_cast<float>(pt(2)));
 	}
+	result->width = static_cast<uint32_t>(result->points.size());
+	result->height = 1;
+	result->is_dense = cloud_in->is_dense;
+	cloud_out = result;
 }
-
 
 int countIdenticalPoints(
 	const PointCloud<PointXYZ>::Ptr& cloud,
@@ -136,50 +134,50 @@ int countIdenticalPoints(
 	const float& dis_tolerance)
 {
 	int count = 0;
-	vector<int> nn_indices;
-	vector<float> nn_distances;
-	float tolerance = dis_tolerance * dis_tolerance; // 计算容差平方
-	for (auto& p : cloud->points)
+	vector<int> nn_indices(1);
+	vector<float> nn_distances(1);
+	float tolerance_sq = dis_tolerance * dis_tolerance;
+	for (const auto& p : cloud->points)
 	{
-		tree->nearestKSearch(p, 1, nn_indices, nn_distances); // 计算k近邻
-		if (nn_distances[0] < tolerance) // 如果距离小于容差，则认为是相同点
+		if (tree->nearestKSearch(p, 1, nn_indices, nn_distances) > 0 && nn_distances[0] < tolerance_sq)
 			count++;
 	}
 	return count;
 }
 
-
 int coarseRegistration(const PointCloud<PointXYZ>::Ptr& cloud,
 	const PointCloud<PointXYZ>::Ptr& cloud_reference,
-	const float& k,
+	const int& k,
 	const float& curvature_threshold,
 	const float& keypoint_resolution,
 	const int& max_iteration_num,
 	const float& dis_err_tolerance,
 	MatrixXd& R, VectorXd& T)
 {
-	// Step 1: 预处理-计算法向量
+	R = MatrixXd::Identity(3, 3);
+	T = VectorXd::Zero(3);
+	if (!cloud || !cloud_reference || cloud->size() < 3 || cloud_reference->size() < 3)
+		return 0;
+
 	cout << "Step 1: 预处理-计算法向量" << endl;
 	PointCloud<Normal>::Ptr normals(new PointCloud<Normal>());
 	PointCloud<Normal>::Ptr normals_reference(new PointCloud<Normal>());
-	search::KdTree<PointXYZ>::Ptr tree(new search::KdTree<PointXYZ>());
+	search::KdTree<PointXYZ>::Ptr tree_src(new search::KdTree<PointXYZ>());
+	search::KdTree<PointXYZ>::Ptr tree_ref(new search::KdTree<PointXYZ>());
 	NormalEstimation<PointXYZ, Normal> ne;
 
-	/*计算待配准点云法向量*/
-	tree->setInputCloud(cloud);
+	tree_src->setInputCloud(cloud);
 	ne.setInputCloud(cloud);
-	ne.setSearchMethod(tree);
+	ne.setSearchMethod(tree_src);
 	ne.setKSearch(k);
 	ne.compute(*normals);
 
-	/*计算参考点云法向量*/
-	tree->setInputCloud(cloud_reference);
+	tree_ref->setInputCloud(cloud_reference);
 	ne.setInputCloud(cloud_reference);
-	ne.setSearchMethod(tree);
+	ne.setSearchMethod(tree_ref);
 	ne.setKSearch(k);
 	ne.compute(*normals_reference);
 
-	// Step 2: 计算待配准点云和参考点云中的关键点
 	cout << "Step 2: 计算待配准点云和参考点云中的关键点" << endl;
 	PointCloud<PointXYZ>::Ptr keypoints(new PointCloud<PointXYZ>());
 	PointCloud<PointXYZ>::Ptr keypoints_reference(new PointCloud<PointXYZ>());
@@ -187,57 +185,57 @@ int coarseRegistration(const PointCloud<PointXYZ>::Ptr& cloud,
 	estimateKeypoints(cloud_reference, curvature_threshold, keypoint_resolution, normals_reference, keypoints_reference);
 	if (keypoints->size() < 3 || keypoints_reference->size() < 3)
 	{
-		cout << "ERROR：关键点个数太少，无法进行配准！" << endl;
+		cerr << "ERROR：关键点个数太少，无法进行配准！" << endl;
 		return 0;
 	}
 
-	// Step 3: 计算待配准点云和参考点云中的关键点特征
 	cout << "Step 3: 计算待配准点云和参考点云中的关键点特征" << endl;
 	PointCloud<PFHSignature125>::Ptr features(new PointCloud<PFHSignature125>());
 	PointCloud<PFHSignature125>::Ptr features_reference(new PointCloud<PFHSignature125>());
 	computePFHFeatures(cloud, normals, keypoints, k, features);
 	computePFHFeatures(cloud_reference, normals_reference, keypoints_reference, k, features_reference);
 
-	// Step 4: 估算关键点点对之间的对应关系
 	cout << "Step 4: 估算关键点点对之间的对应关系" << endl;
 	Correspondences all_correspondence;
 	registration::CorrespondenceEstimation<PFHSignature125, PFHSignature125> est;
 	est.setInputSource(features);
 	est.setInputTarget(features_reference);
 	est.determineReciprocalCorrespondences(all_correspondence);
-	
+
 	cout << "共有" << all_correspondence.size() << "对匹配点。" << endl;
 	if (all_correspondence.size() < 3)
+	{
+		cerr << "ERROR：匹配点对少于 3 对，无法求解变换！" << endl;
 		return 0;
+	}
 
-	// Step 5: 利用RANSAC排除误匹配，并求解最优R和T
 	cout << "Step 5: 利用RANSAC排除误匹配，并求解最优R和T" << endl;
 	PointCloud<PointXYZ>::Ptr resample_cloud(new PointCloud<PointXYZ>());
 	VoxelGrid<PointXYZ> voxel;
 	voxel.setInputCloud(cloud);
 	voxel.setLeafSize(keypoint_resolution, keypoint_resolution, keypoint_resolution);
-	voxel.filter(*resample_cloud); // 对待配准点云进行降采样
+	voxel.filter(*resample_cloud);
+	if (resample_cloud->empty())
+		resample_cloud = cloud;
 
 	PointCloud<PointXYZ>::Ptr tmp(new PointCloud<PointXYZ>());
 	PointCloud<PointXYZ>::Ptr tmp_reference(new PointCloud<PointXYZ>());
 	PointCloud<PointXYZ>::Ptr tmp_aligned(new PointCloud<PointXYZ>());
 
-	int correspondence_size = all_correspondence.size();
+	std::mt19937 rng(42);
+	std::uniform_int_distribution<size_t> dist(0, all_correspondence.size() - 1);
 	int max_count = 0;
 	for (int i = 0; i < max_iteration_num; i++)
 	{
 		cout << "-----第" << i + 1 << "次迭代-----" << endl;
-		// 从估算的对应关系中随机选取3对点
-		int i1 = rand() % correspondence_size;
-		int i2 = rand() % correspondence_size;
-		int i3 = rand() % correspondence_size;
+		size_t i1 = dist(rng);
+		size_t i2 = dist(rng);
+		size_t i3 = dist(rng);
 		if (i1 == i2 || i1 == i3 || i2 == i3)
-			continue;	
+			continue;
 
-		// 利用随机选取的3对点计算R和T
-		tmp->resize(0);
-		tmp_reference->resize(0);
-
+		tmp->clear();
+		tmp_reference->clear();
 		tmp->push_back(keypoints->points[all_correspondence[i1].index_query]);
 		tmp->push_back(keypoints->points[all_correspondence[i2].index_query]);
 		tmp->push_back(keypoints->points[all_correspondence[i3].index_query]);
@@ -247,11 +245,11 @@ int coarseRegistration(const PointCloud<PointXYZ>::Ptr& cloud,
 
 		MatrixXd tmp_R;
 		VectorXd tmp_T;
-		solveTransform(tmp, tmp_reference, tmp_R, tmp_T); // 计算R和T
+		if (!solveTransform(tmp, tmp_reference, tmp_R, tmp_T))
+			continue;
 
-		//根据R和T对source进行变换，并统计其中与target满足距离小于dis_err_tolerance的点的个数
-		transformPointCloud(resample_cloud, tmp_aligned, tmp_R, tmp_T); // 对待配准点云进行变换
-		int count = countIdenticalPoints(tmp_aligned, tree, dis_err_tolerance); // 统计与参考点云中距离小于dis_err_tolerance的点的个数
+		transformPointCloud(resample_cloud, tmp_aligned, tmp_R, tmp_T);
+		int count = countIdenticalPoints(tmp_aligned, tree_ref, dis_err_tolerance);
 		if (count > max_count)
 		{
 			max_count = count;
@@ -259,172 +257,232 @@ int coarseRegistration(const PointCloud<PointXYZ>::Ptr& cloud,
 			T = tmp_T;
 		}
 		cout << "  " << count << "点对满足距离容差条件" << endl;
+	}
 
+	if (max_count == 0)
+	{
+		cerr << "ERROR：粗配准未找到满足距离容差的有效变换！" << endl;
+		return 0;
 	}
 	return 1;
 }
 
-
-int fineRegistrationICP(const PointCloud<PointXYZ>::Ptr& cloud, 
-	const PointCloud<PointXYZ>::Ptr& cloud_reference, 
+int fineRegistrationICP(const PointCloud<PointXYZ>::Ptr& cloud,
+	const PointCloud<PointXYZ>::Ptr& cloud_reference,
 	MatrixXd& R, VectorXd& T)
 {
-	// 设置最大迭代次数
-	int MaxIteration = 1000;
-
-	// 初始化迭代次数
-	int IterationNum = 1;
-
-	// 初始化旋转矩阵R为单位阵
 	R = MatrixXd::Identity(3, 3);
-	//cout << R << endl;
-	// 初始化平移向量T为零向量
 	T = VectorXd::Zero(3);
-	//cout << T << endl;
-	// 初始化一个临时待配准点云 cloud_tmp , 将cloud拷贝到cloud_tmp
-    PointCloud<PointXYZ>::Ptr cloud_tmp(new PointCloud<PointXYZ>(*cloud));
+	if (!cloud || !cloud_reference || cloud->size() < 3 || cloud_reference->empty())
+		return 0;
 
-	while (IterationNum < MaxIteration)
+	const int MaxIteration = 100;
+	search::KdTree<PointXYZ>::Ptr tree(new search::KdTree<PointXYZ>());
+	tree->setInputCloud(cloud_reference);
+
+	PointCloud<PointXYZ>::Ptr cloud_tmp(new PointCloud<PointXYZ>(*cloud));
+	const size_t n_pts = cloud->size();
+	vector<int> match_idx(n_pts, 0);
+	vector<float> distances(n_pts, 0.0f);
+	vector<int> nn_indices(1);
+	vector<float> nn_distances(1);
+	double prev_mean_distance = numeric_limits<double>::infinity();
+
+	for (int iter = 0; iter < MaxIteration; ++iter)
 	{
-		// 1. 寻找临时待配准点云 cloud_tmp 在目标点云 cloud_reference 中的距离最近点，建立一一对应的匹配点 pts 和 pts_reference
-		search::KdTree<PointXYZ>::Ptr tree(new search::KdTree<PointXYZ>());
-		tree->setInputCloud(cloud_reference);
+		for (size_t i = 0; i < cloud_tmp->size(); i++)
+		{
+			tree->nearestKSearch((*cloud_tmp)[i], 1, nn_indices, nn_distances);
+			match_idx[i] = nn_indices[0];
+			distances[i] = std::sqrt(std::max(0.0f, nn_distances[0]));
+		}
+
+		// 剔除距离大于 3 倍中值距离的错误点对
+		vector<float> sorted_d = distances;
+		size_t mid = sorted_d.size() / 2;
+		nth_element(sorted_d.begin(), sorted_d.begin() + mid, sorted_d.end());
+		float reject_thresh = std::max(3.0f * sorted_d[mid], 1e-5f);
 
 		PointCloud<PointXYZ>::Ptr pts(new PointCloud<PointXYZ>());
 		PointCloud<PointXYZ>::Ptr pts_reference(new PointCloud<PointXYZ>());
-		vector<float> distances;
-
-		for (int i = 0; i < cloud_tmp->size(); i++)
+		pts->points.reserve(n_pts);
+		pts_reference->points.reserve(n_pts);
+		for (size_t i = 0; i < n_pts; i++)
 		{
-			PointXYZ search_p = (*cloud_tmp)[i];
-			vector<int> nn_indices;
-			vector<float> nn_distances;
-			tree->nearestKSearch(search_p, 1, nn_indices, nn_distances); // 计算k近邻
-			PointXYZ search_ref = (*cloud_reference)[nn_indices[0]];
-
-			pts->push_back(search_p); // 将匹配点存入pts中
-			pts_reference->push_back(search_ref); // 将匹配点存入pts_reference中
-			distances.push_back(sqrt(nn_distances[0])); // 将距离存入distances中
-		}
-
-		//// 剔除错误点对
-		//// 剔除距离大于3倍距离中值的点对
-		vector<float> v = distances;
-		sort(v.begin(), v.end());
-		int site = v.size() / 2;
-		float median_distance = v[site];
-		for (int j = 0; j < distances.size(); j++)
-		{
-			if (distances[j] > 3 * median_distance)
+			if (distances[i] <= reject_thresh)
 			{
-				pts->points.erase(pts->points.begin() + j);
-
-				pts_reference->points.erase(pts_reference->points.begin() + j);
-				distances.erase(distances.begin() + j);
-				pts->width--;
-				pts_reference->width--;
-				j--;
+				pts->points.push_back((*cloud_tmp)[i]);
+				pts_reference->points.push_back((*cloud_reference)[match_idx[i]]);
 			}
 		}
+		pts->width = static_cast<uint32_t>(pts->points.size());
+		pts->height = 1;
+		pts_reference->width = static_cast<uint32_t>(pts_reference->points.size());
+		pts_reference->height = 1;
 
-		// 2. 根据 pts 和 pts_reference 解算增量旋转矩阵 dR 和 dT（直接调用已有函数 solveTransform())）
+		if (pts->size() < 3)
+			break;
+
 		MatrixXd dR = MatrixXd::Identity(3, 3);
 		VectorXd dT = VectorXd::Zero(3);
-		solveTransform(pts, pts_reference, dR, dT);
-		// cout << dR << dT << endl;
-		// 3. 将 dR 和 dT 累加到 R 和 T 上，即 R = dR * R , T = dR * T + dT
+		if (!solveTransform(pts, pts_reference, dR, dT))
+			break;
+
+		// 累积变换作用于原始点云 cloud，更新 cloud_tmp（避免将累积 R 重复连乘在已变换点云上）
 		R = dR * R;
 		T = dR * T + dT;
+		transformPointCloud(cloud, cloud_tmp, R, T);
 
-		// 4. 更新临时待配准点云 cloud_tmp = R * cloud + T （直接调用已有函数 transformPointCloud()）
-		PointCloud<PointXYZ>::Ptr cloud_tmp_new(new PointCloud<PointXYZ>);
-		transformPointCloud(cloud_tmp, cloud_tmp_new, R, T);
-
-		// 5. 统计 cloud_tmp 中的点到 cloud_reference 中的点的距离的平均值，
-		// 若小于阈值则说明收敛，结束循环(break), 否则继续循环(IterationNum++))
-		distances.resize(0); // 清空距离容器
-		for (int i = 0; i < cloud_tmp_new->size(); i++)
+		double sum_dist = 0.0;
+		for (size_t i = 0; i < cloud_tmp->size(); i++)
 		{
-			PointXYZ search_p = (*cloud_tmp_new)[i];
-			vector<int> nn_indices;
-			vector<float> nn_distances;
-			tree->nearestKSearch(search_p, 1, nn_indices, nn_distances); // 计算k近邻
-			PointXYZ search_ref = (*cloud_reference)[nn_indices[0]];
-			distances.push_back(sqrt(nn_distances[0])); // 将距离存入distances中
+			tree->nearestKSearch((*cloud_tmp)[i], 1, nn_indices, nn_distances);
+			sum_dist += std::sqrt(std::max(0.0f, nn_distances[0]));
 		}
-		float mean_distance = accumulate(distances.begin(), distances.end(), 0.0) / distances.size();
-
-		if (mean_distance < 0.1) break;
-		else IterationNum++;
+		double mean_distance = sum_dist / static_cast<double>(cloud_tmp->size());
+		if (mean_distance < 1e-5 || std::abs(prev_mean_distance - mean_distance) < 1e-6)
+			break;
+		prev_mean_distance = mean_distance;
 	}
-
 	return 1;
 }
 
-
-int main()
+// 用法：PCRegistration.exe [待配准PCD] [参考PCD] [C|F] [输出PCD] [--view]
+int main(int argc, char* argv[])
 {
-	// Step1:读取点云文件
-	cout << "请输入待配准的点云PCD文件路径(路径中不要有空格):" << endl;
-	string infpath1;
-	cin >> infpath1;
-	cout << "请输入作为参考的点云PCD文件路径(路径中不要有空格):" << endl;
-	string infpath2;
-	cin >> infpath2;
-	PointCloud<PointXYZ>::Ptr cloud(new PointCloud<PointXYZ>());
-	if (io::loadPCDFile<PointXYZ>(infpath1, *cloud) == -1)
+	pctools::initConsoleUTF8();
+
+	bool show_view = false;
+	bool has_cli = (argc > 1);
+	vector<string> pos_args;
+	for (int i = 1; i < argc; ++i)
 	{
-		PCL_ERROR("无法读取文件 %s \n", infpath1.c_str());
-		return (-1);
+		string arg = pctools::trimQuotesAndSpace(argv[i]);
+		string low = pctools::toLowerASCII(arg);
+		if (low == "--view" || low == "-v")
+		{
+			show_view = true;
+		}
+		else if (low == "--help" || low == "-h")
+		{
+			cout << "用法: PCRegistration.exe [source.pcd] [target.pcd] [C|F] [output.pcd] [--view]" << endl;
+			return 0;
+		}
+		else if (!arg.empty() && arg[0] == '-')
+		{
+			cerr << "未知参数: " << arg << endl;
+			return 1;
+		}
+		else
+		{
+			pos_args.push_back(arg);
+		}
+	}
+
+	if (has_cli && pos_args.size() != 4)
+	{
+		cerr << "用法: PCRegistration.exe <source.pcd> <target.pcd> <C|F> <output.pcd> [--view]" << endl;
+		return 1;
+	}
+
+	string infpath1;
+	string infpath2;
+	string mode_str;
+	string outfpath;
+	if (has_cli)
+	{
+		infpath1 = pos_args[0];
+		infpath2 = pos_args[1];
+		mode_str = pos_args[2];
+		outfpath = pos_args[3];
+	}
+	else
+	{
+		if (!pctools::readInteractiveLine("请输入待配准的点云PCD文件路径:", infpath1) ||
+			!pctools::readInteractiveLine("请输入作为参考的点云PCD文件路径:", infpath2))
+		{
+			cerr << "错误: 点云文件路径为空。" << endl;
+			return 1;
+		}
+	}
+
+	PointCloud<PointXYZ>::Ptr cloud(new PointCloud<PointXYZ>());
+	if (io::loadPCDFile<PointXYZ>(infpath1, *cloud) == -1 || cloud->empty())
+	{
+		PCL_ERROR("无法读取文件或点云为空: %s\n", infpath1.c_str());
+		return 1;
 	}
 	PointCloud<PointXYZ>::Ptr cloud_reference(new PointCloud<PointXYZ>());
-	if (io::loadPCDFile<PointXYZ>(infpath2, *cloud_reference) == -1)
+	if (io::loadPCDFile<PointXYZ>(infpath2, *cloud_reference) == -1 || cloud_reference->empty())
 	{
-		PCL_ERROR("无法读取文件 %s \n", infpath2.c_str());
-		return (-1);
+		PCL_ERROR("无法读取文件或点云为空: %s\n", infpath2.c_str());
+		return 1;
 	}
 
+	if (!has_cli)
+	{
+		if (!pctools::readInteractiveLine("进行点云粗配准，请输入：C， 点云精配准，请输入：F", mode_str))
+		{
+			cerr << "错误: 未输入配准模式。" << endl;
+			return 1;
+		}
+	}
 
-	// 根据输入判断进行粗配准还是进行精配准
-	char flag;
-	cout << "进行点云粗配准，请输入：C， 点云精配准，请输入：F" << endl;
-	cin >> flag;
-
-	// 定义空间变化矩阵R和T, cloud_reference  = R * cloud + T
-	MatrixXd R;
-	VectorXd T;
+	string mode_low = pctools::toLowerASCII(mode_str);
+	MatrixXd R = MatrixXd::Identity(3, 3);
+	VectorXd T = VectorXd::Zero(3);
 	int res = 0;
-	if (flag == 'C')
-		res = coarseRegistration(cloud, // 待配准点云
-			cloud_reference,            // 参考点云
-			10,                         // k邻域
-			0.2,						// 关键点的曲率阈值
-			0.3,						// 降采样分辨率
-			20,						    // RANSAC最大迭代次数
-			0.1,						// 容差距离
-			R, T                        // 旋转矩阵和位移向量	
-		);
-	else if (flag == 'F')
+	if (mode_low == "c" || mode_low == "coarse")
+	{
+		res = coarseRegistration(cloud, cloud_reference, 10, 0.2f, 0.3f, 20, 0.1f, R, T);
+	}
+	else if (mode_low == "f" || mode_low == "fine" || mode_low == "icp")
+	{
 		res = fineRegistrationICP(cloud, cloud_reference, R, T);
-	if (res == 0) return 0;
+	}
+	else
+	{
+		cerr << "错误: 无效的配准模式 '" << mode_str << "'（仅支持 C 或 F）。" << endl;
+		return 1;
+	}
+
+	if (res == 0)
+	{
+		cerr << "错误: 点云配准失败。" << endl;
+		return 1;
+	}
 
 	cout << "rotation is: " << endl << R << endl;
 	cout << "translation is: " << endl << T << endl;
 
-	// 对点云cloud进行空间变换
 	PointCloud<PointXYZ>::Ptr cloud_aligned(new PointCloud<PointXYZ>());
-	transformPointCloud(cloud, cloud_aligned, R, T); // 对待配准点云进行变换
-	// 将变换后的点云保存到文件
-	cout << "请输入变换后的点云文件保存路径(路径中不要有空格):" << endl;
-	string outfpath;
-	cin >> outfpath;
-	io::savePCDFile(outfpath, *cloud_aligned);
+	transformPointCloud(cloud, cloud_aligned, R, T);
 
-	// 结果可视化
-	cout << "是否可视化点云？(是：y，否：n)" << endl;
-	char tag;
-	cin >> tag;
-	if (tag == 'y')
+	if (!has_cli)
+	{
+		if (!pctools::readInteractiveLine("请输入变换后的点云文件保存路径:", outfpath))
+		{
+			cerr << "错误: 输出文件路径为空。" << endl;
+			return 1;
+		}
+	}
+
+	if (io::savePCDFile(outfpath, *cloud_aligned) == -1)
+	{
+		cerr << "错误: 保存变换后点云失败: " << outfpath << endl;
+		return 1;
+	}
+
+	if (!has_cli)
+	{
+		if (!pctools::readInteractiveYesNo("是否可视化点云？(是：y，否：n)", show_view))
+		{
+			cerr << "错误: 无效的可视化选项。" << endl;
+			return 1;
+		}
+	}
+
+	if (show_view)
 	{
 		boost::shared_ptr<visualization::PCLVisualizer> viewer(new visualization::PCLVisualizer("Cloud Viewer1"));
 		viewer->setBackgroundColor(0.5, 1.0, 1.0);
@@ -437,10 +495,8 @@ int main()
 		viewer->setPointCloudRenderingProperties(visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");
 		viewer->setPointCloudRenderingProperties(visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");
 		viewer->setPointCloudRenderingProperties(visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");
-
 		viewer->addCoordinateSystem();
 		viewer->spin();
-
-		return 1;
 	}
+	return 0;
 }

@@ -1,6 +1,12 @@
-﻿#include <pcl/common/transforms.h>
-#include <pcl/point_types.h>
+﻿#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+#include <pcl/common/centroid.h>
+#include <pcl/common/transforms.h>
 #include <pcl/kdtree/kdtree_flann.h>
+#include <pcl/point_types.h>
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 
@@ -8,106 +14,152 @@ using namespace pcl;
 using namespace std;
 using namespace Eigen;
 
-// 基于最小二乘的法向量计算
-void IsNormal(const PointCloud<PointXYZ>::Ptr& cloud, //输入点云
-	const int& k_neighbors, //KNN搜索的邻近点个数
-	PointCloud<Normal>::Ptr& normals) //输出的点云法向量
+// 基于最小二乘的法向量计算（局部质心中心化 + 主轴自适应最小二乘平面拟合，避免过原点或垂直平面奇异 NaN）
+inline void IsNormal(const PointCloud<PointXYZ>::Ptr& cloud,
+	const int& k_neighbors,
+	PointCloud<Normal>::Ptr& normals)
 {
-	// 1. 建立kdtree空间索引
+	if (normals == NULL)
+		normals = PointCloud<Normal>::Ptr(new PointCloud<Normal>);
+	normals->clear();
+	if (!cloud || cloud->empty() || k_neighbors < 3)
+		return;
+
 	KdTreeFLANN<PointXYZ>::Ptr kdtree(new KdTreeFLANN<PointXYZ>);
 	kdtree->setInputCloud(cloud);
 
-	// 2. 将normals实例化，元素个数为0
-	if (normals == NULL)normals = PointCloud<Normal>::Ptr(new PointCloud<Normal>);
-	if (!normals -> empty()) normals -> resize(0);
-
-	// 3. 循环遍历每一个点，根据它周围的k邻近点，用最小二乘计算法向量
 	for (const auto& point : *cloud)
 	{
-		// 3.1 确定k邻域
-		PointXYZ searchPoint = point;			//要查询的点
-		vector<int> KNNIndices(k_neighbors);	//用来存放搜索到的K邻近点的索引值
-		vector<float> KNNSquaredDistances(k_neighbors);		//用来存放K邻近点的对应到查询点的距离的平方
-
-		// 3.2 对K邻域进行最小二乘计算，求法向量
-		// 搜索返回值大于0时，表示搜索成功
-		if (kdtree->nearestKSearch(searchPoint, k_neighbors, KNNIndices, KNNSquaredDistances) > 0)
+		vector<int> KNNIndices;
+		vector<float> KNNSquaredDistances;
+		int found = kdtree->nearestKSearch(point, k_neighbors, KNNIndices, KNNSquaredDistances);
+		if (found >= 3)
 		{
-			MatrixXf A = MatrixXf::Random(k_neighbors, 3);
-			MatrixXf b = MatrixXf::Random(k_neighbors, 1);
-			MatrixXf X = MatrixXf::Random(3, 1);
-			// A,b,X分别对应于公式 A * X = b中的矩阵
-			// 下面对矩阵中的元素进行赋值
-			for (int i = 0; i < k_neighbors; i++)
+			Vector3d centroid = Vector3d::Zero();
+			for (int i = 0; i < found; i++)
 			{
-				A(i, 0) = cloud->points[KNNIndices[i]].x;
-				A(i, 1) = cloud->points[KNNIndices[i]].y;
-				A(i, 2) = cloud->points[KNNIndices[i]].z;
-				b(i, 0) = -1;
+				const auto& pt = cloud->points[KNNIndices[i]];
+				centroid += Vector3d(pt.x, pt.y, pt.z);
 			}
-			// 按公式 X = (A^T * A) ^ -1 * A^T * b求解X
-			X = (A.transpose() * A).inverse() * A.transpose() * b;
+			centroid /= static_cast<double>(found);
 
-			// 归一化
-			double norm_xyz = sqrt(X(0) * X(0) + X(1) * X(1) + X(2) * X(2));
-			double nx = X(0) / norm_xyz;
-			double ny = X(1) / norm_xyz;
-			double nz = X(2) / norm_xyz;
-			normals->push_back(Normal(nx, ny, nz));
+			MatrixXd Q(found, 3);
+			Vector3d var = Vector3d::Zero();
+			for (int i = 0; i < found; i++)
+			{
+				const auto& pt = cloud->points[KNNIndices[i]];
+				Vector3d d = Vector3d(pt.x, pt.y, pt.z) - centroid;
+				Q.row(i) = d.transpose();
+				var += d.cwiseProduct(d);
+			}
+
+			// 选取方差最小的坐标轴 m 作为因变量轴，保证法向量在该轴分量非零，方程组良态
+			int m = 0;
+			if (var(1) < var(m)) m = 1;
+			if (var(2) < var(m)) m = 2;
+			int u = (m + 1) % 3;
+			int v = (m + 2) % 3;
+
+			MatrixXd A(found, 2);
+			VectorXd b(found);
+			for (int i = 0; i < found; i++)
+			{
+				A(i, 0) = Q(i, u);
+				A(i, 1) = Q(i, v);
+				b(i) = -Q(i, m);
+			}
+
+			Matrix2d AtA = A.transpose() * A;
+			Vector3d n_vec = Vector3d::Zero();
+			if (std::abs(AtA.determinant()) > 1e-18)
+			{
+				Vector2d sol = AtA.ldlt().solve(A.transpose() * b);
+				n_vec(u) = sol(0);
+				n_vec(v) = sol(1);
+				n_vec(m) = 1.0;
+			}
+			else
+			{
+				JacobiSVD<MatrixXd> svd(Q, ComputeThinV);
+				n_vec = svd.matrixV().col(2);
+			}
+
+			double norm_xyz = n_vec.norm();
+			if (std::isfinite(norm_xyz) && norm_xyz > 1e-12)
+			{
+				n_vec /= norm_xyz;
+				normals->push_back(Normal(
+					static_cast<float>(n_vec(0)),
+					static_cast<float>(n_vec(1)),
+					static_cast<float>(n_vec(2))));
+			}
+			else
+			{
+				normals->push_back(Normal(0.0f, 0.0f, 0.0f));
+			}
 		}
-		else normals->push_back(Normal());
+		else
+		{
+			normals->push_back(Normal(0.0f, 0.0f, 0.0f));
+		}
 	}
 }
 
-// 基于PCA的法向量计算
-void pcaNormal(const PointCloud<PointXYZ>::Ptr& cloud, //输入点云
-	const int& k_neighbors, //KNN搜索的邻近点个数
+// 基于 PCA 的法向量计算
+inline void pcaNormal(const PointCloud<PointXYZ>::Ptr& cloud,
+	const int& k_neighbors,
 	PointCloud<Normal>::Ptr& normals)
 {
-	// 1. 建立kdtree空间索引
+	if (normals == NULL)
+		normals = PointCloud<Normal>::Ptr(new PointCloud<Normal>);
+	normals->clear();
+	if (!cloud || cloud->empty() || k_neighbors < 3)
+		return;
+
 	KdTreeFLANN<PointXYZ>::Ptr kdtree(new KdTreeFLANN<PointXYZ>);
 	kdtree->setInputCloud(cloud);
 
-	// 2. 将normals实例化，元素个数为0
-	if (normals == NULL)normals = PointCloud<Normal>::Ptr(new PointCloud<Normal>);
-	if (!normals->empty()) normals->resize(0);
-
-	// 3. 循环遍历每一个点，根据它周围的k邻近点，用PCA计算法向量
 	for (const auto& point : *cloud)
 	{
-		// 3.1 确定k邻域
-		PointXYZ searchPoint = point;			//要查询的点
-		vector<int> KNNIndices(k_neighbors);	//用来存放搜索到的K邻近点的索引值
-		vector<float> KNNSquaredDistances(k_neighbors);		//用来存放K邻近点的对应到查询点的距离的平方
-
-		// 3.2 对K邻域进行PCA计算，求法向量
-		if (kdtree->nearestKSearch(searchPoint, k_neighbors, KNNIndices, KNNSquaredDistances) > 0)
+		vector<int> KNNIndices;
+		vector<float> KNNSquaredDistances;
+		int found = kdtree->nearestKSearch(point, k_neighbors, KNNIndices, KNNSquaredDistances);
+		if (found >= 3)
 		{
 			PointCloud<PointXYZ>::Ptr nb_cloud(new PointCloud<PointXYZ>);
 			copyPointCloud(*cloud, KNNIndices, *nb_cloud);
 
-			// 对邻域内的点进行PCA分解，计算法向量
-			Vector4f centroid;	// 质心
-			Matrix3f covariance; // 协方差矩阵
-			compute3DCentroid(*nb_cloud, centroid); // 计算质心
-			computeCovarianceMatrix(*nb_cloud, centroid, covariance);// 计算协方差矩阵
-			
-			Matrix3f eigenVectors;
-			Vector3f eigenValues;
+			Vector4f centroid;
+			Matrix3f covariance;
+			compute3DCentroid(*nb_cloud, centroid);
+			computeCovarianceMatrix(*nb_cloud, centroid, covariance);
+
 			SelfAdjointEigenSolver<Matrix3f> eigen_solver(covariance, ComputeEigenvectors);
+			Matrix3f eigenVectors = eigen_solver.eigenvectors(); // 每一列对应一个特征向量
+			Vector3f eigenValues = eigen_solver.eigenvalues();   // 按从小到大排列
 
-			eigenVectors = eigen_solver.eigenvectors();// 特征向量，用3×3矩阵表示，每一列对应一个特征向量
-			eigenValues = eigen_solver.eigenvalues();// 特征值，按从大到小排列
-
-			//cout << "eigen vectors are: " << endl << eigenVectors << endl;
-			//cout << "eigen values are: " << endl << eigenValues << endl;
-
-			// 选择最小特征值对应的特征向量即为当前点的法向量
-			double nx = eigenVectors(0, 0);
-			double ny = eigenVectors(0, 1);
-			double nz = eigenVectors(0, 2);
-			normals->push_back(Normal(nx,ny,nz));
+			// 最小特征值对应第 0 列特征向量（而非第 0 行）
+			Vector3f n_vec = eigenVectors.col(0);
+			float norm_xyz = n_vec.norm();
+			if (std::isfinite(norm_xyz) && norm_xyz > 1e-12f)
+			{
+				n_vec /= norm_xyz;
+				float l0 = std::max(0.0f, eigenValues(0));
+				float l1 = std::max(0.0f, eigenValues(1));
+				float l2 = std::max(0.0f, eigenValues(2));
+				float sum = l0 + l1 + l2;
+				Normal n_out(n_vec(0), n_vec(1), n_vec(2));
+				n_out.curvature = (sum > 1e-12f) ? (l0 / sum) : 0.0f;
+				normals->push_back(n_out);
+			}
+			else
+			{
+				normals->push_back(Normal(0.0f, 0.0f, 0.0f));
+			}
 		}
-		else normals->push_back(Normal());
+		else
+		{
+			normals->push_back(Normal(0.0f, 0.0f, 0.0f));
+		}
 	}
 }

@@ -9,44 +9,44 @@ using namespace std;
 using namespace pcl;
 
 struct Params {
-	float resolution;	  //Õ¤¸ñ»¯µÄ·Ö±æÂÊ£¬¼´Õ¤¸ñÖĞÃ¿¸öÍø¸ñµÄ´óĞ¡
-	int windowMax;	      //ĞÎÌ¬Ñ§ÔËËãµÄ×î´ó´°¿Ú³ß´ç(ÒÔÍø¸ñ¸öÊıÎªµ¥Î»)¡¢
-	float slopeTol;       //ÆÂ¶ÈµÄÈİ²î·¶Î§£¬ÓÃÕıÇĞÖµ±íÊ¾ slopeTol = tan(slope)
-	float elevationTh;    //¸ß¶ÈãĞÖµ
-	float scalingFactor;  //ÓëÆÂ¶ÈÏà¹ØµÄ³ß¶ÈÒò×Ó£¬eth = elevationTh + slope * scalingFactor
+	float resolution;	  //æ …æ ¼åŒ–çš„åˆ†è¾¨ç‡ï¼Œå³æ …æ ¼ä¸­æ¯ä¸ªç½‘æ ¼çš„å¤§å°
+	int windowMax;	      //å½¢æ€å­¦è¿ç®—çš„æœ€å¤§çª—å£å°ºå¯¸(ä»¥ç½‘æ ¼ä¸ªæ•°ä¸ºå•ä½)ã€
+	float slopeTol;       //å¡åº¦çš„å®¹å·®èŒƒå›´ï¼Œç”¨æ­£åˆ‡å€¼è¡¨ç¤º slopeTol = tan(slope)
+	float elevationTh;    //é«˜åº¦é˜ˆå€¼
+	float scalingFactor;  //ä¸å¡åº¦ç›¸å…³çš„å°ºåº¦å› å­ï¼Œeth = elevationTh + slope * scalingFactor
 };
 
 
 class morphFilter
 {
 private:
-	PointCloud<PointXYZ>::Ptr cloud; //ÊäÈëµãÔÆ
-	Params params; //²ÎÊı
+	PointCloud<PointXYZ>::Ptr cloud; //è¾“å…¥ç‚¹äº‘
+	Params params; //å‚æ•°
 	PointXYZ min, max;
 	float* grid_data;
 	int rows, cols;
 
 public:
-	// ¹¹Ôìº¯Êı
+	// æ„é€ å‡½æ•°
 	morphFilter(PointCloud<PointXYZ>::Ptr& pc, Params par);
-	// Îö¹¹º¯Êı
+	// ææ„å‡½æ•°
 	~morphFilter();
 
-	// Ö´ĞĞĞÎÌ¬Ñ§ÂË²¨µÄAPI
+	// æ‰§è¡Œå½¢æ€å­¦æ»¤æ³¢çš„API
 	int doFiltering(vector<int>& ground_indices, vector<int>& nonground_indices);
 
 private:
-	// ¶ÔµãÔÆ½øĞĞÕ¤¸ñ»¯
+	// å¯¹ç‚¹äº‘è¿›è¡Œæ …æ ¼åŒ–
 	int Rasterization();
-	// Ìî²¹Õ¤¸ñÖĞµÄ¿×¶´
+	// å¡«è¡¥æ …æ ¼ä¸­çš„å­”æ´
 	float fillHole(const int& row, const int& col, float* grid);
-	// ¿ªÔËËã
+	// å¼€è¿ç®—
 	int open(int win_size, float* grid);
-	// ¸¯Ê´
+	// è…èš€
 	void erosion(int win_size, float* grid);
-	// ÅòÕÍ
+	// è†¨èƒ€
 	void dilation(int win_size, float* grid);
-	// ¸ù¾İ¸ß³Ì¸ñÍøËù¼ÇÂ¼µÄ¸ß³ÌÖµºÍÆÂ¶ÈĞÅÏ¢£¬·ÖÀëµØÃæµãºÍ·ÇµØÃæµã
+	// æ ¹æ®é«˜ç¨‹æ ¼ç½‘æ‰€è®°å½•çš„é«˜ç¨‹å€¼å’Œå¡åº¦ä¿¡æ¯ï¼Œåˆ†ç¦»åœ°é¢ç‚¹å’Œéåœ°é¢ç‚¹
 	int seperatePoints(vector<int>& ground_indices, vector<int>& nonground_indices);
 
 };

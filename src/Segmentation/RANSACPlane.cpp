@@ -1,4 +1,8 @@
 #include "RANSACPlane.h"
+#include <cmath>
+#include <iostream>
+#include <numeric>
+#include <random>
 
 using namespace std;
 using namespace pcl;
@@ -17,51 +21,48 @@ RANSACPlane::~RANSACPlane()
 		cloud->resize(0);
 }
 
-
-// ½âËãÆ½ÃæÏµÊıº¯ÊıcomputePlaneCoefficients()
-/*Èë²Î£ºpt_indices, cloudÖĞ3¸öµãµÄË÷ÒıºÅ  ³ö²Î£ºcoefficient, ÄâºÏÆ½ÃæµÄÏµÊı  ·µ»Ø£º3µã¹²ÃæÊ±·µ»Øtrue, ·ñÔò·µ»Øfalse */
+// è§£ç®—å¹³é¢ç³»æ•°ï¼špt_indices ä¸º cloud ä¸­ 3 ä¸ªç‚¹çš„ç´¢å¼•å·ï¼›ä¸å…±çº¿æ—¶å†™å‡ºå½’ä¸€åŒ–å¹³é¢ç³»æ•°å¹¶è¿”å› true
 bool RANSACPlane::computePlaneCoefficients(int* pt_indices, Vector4f& coefficient)
 {
-	if (pt_indices[0] == pt_indices[1] || pt_indices[1] == pt_indices[2] || pt_indices[2] == pt_indices[0])
-		return false;
-	// »ñÈ¡3µã×ø±ê
-	Array4fMap p0 = (*cloud)[pt_indices[0]].getArray4fMap();
-	Array4fMap p1 = (*cloud)[pt_indices[1]].getArray4fMap();
-	Array4fMap p2 = (*cloud)[pt_indices[2]].getArray4fMap();
-
-	// ¼ì²é3µãÊÇ·ñ¹²Ïß
-	Array4f p1p0 = p1 - p0;
-	Array4f p2p0 = p2 - p0;
-	Array4f dy1dy2 = p1p0 / p2p0;
-	if ((dy1dy2[0] == dy1dy2[1] && dy1dy2[2] == dy1dy2[1]))
+	if (!cloud || pt_indices[0] == pt_indices[1] || pt_indices[1] == pt_indices[2] || pt_indices[2] == pt_indices[0])
 		return false;
 
-	// ¼ÆËã3µãÆ½ÃæµÄ·¨ÏòÁ¿
-	coefficient[0] = (p1p0[1] * p2p0[2] - p1p0[2] * p2p0[1]);
-	coefficient[1] = (p1p0[2] * p2p0[0] - p1p0[0] * p2p0[2]);
-	coefficient[2] = (p1p0[0] * p2p0[1] - p1p0[1] * p2p0[0]);
-	coefficient[3] = 0.0;
+	const int n = static_cast<int>(cloud->size());
+	if (pt_indices[0] < 0 || pt_indices[0] >= n ||
+		pt_indices[1] < 0 || pt_indices[1] >= n ||
+		pt_indices[2] < 0 || pt_indices[2] >= n)
+		return false;
 
-	// ¹éÒ»»¯
-	coefficient.normalize();
+	Vector3f p0 = (*cloud)[pt_indices[0]].getVector3fMap();
+	Vector3f p1 = (*cloud)[pt_indices[1]].getVector3fMap();
+	Vector3f p2 = (*cloud)[pt_indices[2]].getVector3fMap();
 
-	// ¼ÆËãd
-	coefficient[3] = -1.0 * (coefficient.template head<4>().dot(p0.matrix()));
+	// ä½¿ç”¨å‰ç§¯æ¨¡é•¿åˆ¤å®šä¸‰ç‚¹å…±çº¿ï¼Œé¿å…æ°´å¹³é¢/åæ ‡è½´å¯¹é½å¹³é¢å‡ºç° 0/0 = NaN
+	Vector3f v1 = p1 - p0;
+	Vector3f v2 = p2 - p0;
+	Vector3f normal = v1.cross(v2);
+	float norm = normal.norm();
+	if (!std::isfinite(norm) || norm < 1e-12f)
+		return false;
+
+	normal /= norm;
+	coefficient[0] = normal[0];
+	coefficient[1] = normal[1];
+	coefficient[2] = normal[2];
+	coefficient[3] = -normal.dot(p0);
 	return true;
 }
 
-// ²éÕÒ¾àÆ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµãµÄº¯ÊıfindUnclusteredPointsWithinDistance()
-/*Èë²Î£ºcoefficient, Æ½ÃæÏµÊı  unclustered, Î´·ÖÀàµãË÷Òı¼¯  ³ö²Î£ºinliers, ¾àÆ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµãË÷Òı¼¯  distance, Æ½Ãæµ½µãµÄ¾àÀë*/ 
 void RANSACPlane::findUnclusteredPointsWithinDistance(const Vector4f& coefficient,
 	const vector<int>& unclustered, vector<int>& inliers, float& distance)
 {
-	inliers.resize(0);
-	distance = 0;
-	for (int i = 0; i < unclustered.size(); i++)
+	inliers.clear();
+	distance = 0.0f;
+	for (size_t i = 0; i < unclustered.size(); i++)
 	{
-		PointXYZ p = (*cloud)[unclustered[i]];
+		const PointXYZ& p = (*cloud)[unclustered[i]];
 		Vector4f pt(p.x, p.y, p.z, 1.0f);
-		float d = abs(coefficient.dot(pt));
+		float d = std::abs(coefficient.dot(pt));
 
 		if (d < param.distance_threshold)
 		{
@@ -73,61 +74,72 @@ void RANSACPlane::findUnclusteredPointsWithinDistance(const Vector4f& coefficien
 
 int RANSACPlane::segment(vector<vector<int>>& clusters, vector<int>& unclustered)
 {
-	// 1. ·Ö¸îÇ°×¼±¸
-	// »ñÈ¡ÊäÈëµãÔÆcloudÖĞµãµÄ¸öÊıpts_num
-	int pts_num = cloud->size();
-	vector<int> inliers;
+	clusters.clear();
+	unclustered.clear();
+	if (!cloud || cloud->empty())
+		return 0;
 
-	// ½«Î´·ÖÀàµãË÷Òı¼¯unclustered´óĞ¡³õÊ¼»¯Îªpts_num£¬ÔªËØ°´µİÔöË³ĞòÅÅÁĞ
+	int pts_num = static_cast<int>(cloud->size());
 	unclustered.resize(pts_num);
 	iota(unclustered.begin(), unclustered.end(), 0);
 
-	// 2. µ±Î´·ÖÀàµãË÷Òı¼¯unclusteredÖĞµÄÔªËØ¸öÊı¶àÓÚ3¸öÊ±£¬Ö´ĞĞÒÔÏÂ²Ù×÷
-	while (unclustered.size() > 3)
+	std::mt19937 rng(42);
+	vector<int> inliers;
+	vector<int> inliers_temp;
+
+	while (unclustered.size() >= 3 && static_cast<int>(unclustered.size()) > param.min_pts)
 	{
-		// ÀûÓÃRANSAC´ÓÎ´¹éÀàµÄµãÖĞÑ°ÕÒÒ»¸ö¿ÉÄâºÏÆ½ÃæµÄµã¼¯
-		inliers.resize(0);
-		float error = FLT_MAX;
+		inliers.clear();
+		std::uniform_int_distribution<size_t> dist(0, unclustered.size() - 1);
+
 		for (int itr_num = 0; itr_num < param.max_iteration_num; itr_num++)
 		{
-			// ¢Ù ´ÓÎ´¹éÀàµÄµãÖĞËæ»úÑ¡È¡3¸ö²»ÖØ¸´¡¢²»¹²ÏßµÄµã
-			int random_indices[3];
-			random_indices[0] = ((double)rand() / RAND_MAX) * unclustered.size();
-			random_indices[1] = ((double)rand() / RAND_MAX) * unclustered.size();
-			random_indices[2] = ((double)rand() / RAND_MAX) * unclustered.size();
+			size_t u0 = dist(rng);
+			size_t u1 = dist(rng);
+			size_t u2 = dist(rng);
+			if (u0 == u1 || u1 == u2 || u0 == u2)
+				continue;
+
+			int pt_indices[3] = {
+				unclustered[u0],
+				unclustered[u1],
+				unclustered[u2]
+			};
 
 			Vector4f coefficient;
-			// ÓÃcomputePlaneCoefficients()º¯ÊıÅĞ¶ÏÕâ3¸öµãÊÇ·ñ¹²Ãæ
-			if (computePlaneCoefficients(random_indices, coefficient))
+			if (computePlaneCoefficients(pt_indices, coefficient))
 			{
-				// ¢Ú Ñ°ÕÒ¾àÀëµ±Ç°Æ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµã
-				vector<int> inliers_temp;
-				inliers_temp.resize(0);
-				float distance = 0;
-				this->findUnclusteredPointsWithinDistance(coefficient, unclustered, inliers_temp, distance);
-
-				// ¢Û ÅĞ¶ÏÊÇ·ñ±ÈÒÑ¼ÇÂ¼½á¹û¸üÓÅ£¬ÊÇÔò¸üĞÂ
+				float distance = 0.0f;
+				findUnclusteredPointsWithinDistance(coefficient, unclustered, inliers_temp, distance);
 				if (inliers_temp.size() > inliers.size())
 				{
 					inliers = inliers_temp;
-					error = distance / inliers.size();
 				}
 			}
-			else continue;
 		}
 
-		// Èô¾­¹ı×î´ó´ÎÊıµü´úºó£¬µÃµ½µÄinliersÖĞµãµÄ¸öÊı´óÓÚ¹æ¶¨µÄ×îĞ¡Êı£¬ÔòËµÃ÷ÊÇÓĞĞ§·Ö¸î
-		if (inliers.size() > param.min_pts)
+		if (static_cast<int>(inliers.size()) > param.min_pts)
 		{
 			clusters.push_back(inliers);
-			cout << "clustered + 1" << endl;
-			// ½«inliersÖĞµÄµã´ÓunclusteredÖĞÉ¾³ı
-			for (int i = 0; i < inliers.size(); i++)
+			cout << "clustered + 1 (" << inliers.size() << " pts)" << endl;
+
+			vector<char> is_inlier(pts_num, 0);
+			for (int idx : inliers)
+				is_inlier[idx] = 1;
+
+			vector<int> remaining;
+			remaining.reserve(unclustered.size() - inliers.size());
+			for (int idx : unclustered)
 			{
-				vector<int>::iterator itr = find(unclustered.begin(), unclustered.end(), inliers[i]);
-				if (itr != unclustered.end())
-					unclustered.erase(itr);
+				if (!is_inlier[idx])
+					remaining.push_back(idx);
 			}
+			unclustered.swap(remaining);
+		}
+		else
+		{
+			// å‰©ä½™æœªåˆ†ç±»ç‚¹ä¸­å·²æ— æ³•æ‹Ÿåˆå‡ºè¶…è¿‡ min_pts çš„å¹³é¢ï¼Œæ­£å¸¸ç»“æŸè¿­ä»£
+			break;
 		}
 	}
 	return 1;
