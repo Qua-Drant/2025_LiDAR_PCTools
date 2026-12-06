@@ -151,9 +151,9 @@ void PointbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud, const Poi
 // 	viewer->addPointCloud(FP_cloud, cloud_color2, "PointCloud2");
 // 	pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color3(FN_cloud, 0, 0, 255);//蓝色表示FN
 // 	viewer->addPointCloud(FN_cloud, cloud_color3, "PointCloud3");
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");//ÉèÖÃµã´óÐ¡
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");//ÉèÖÃµã´óÐ¡   
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");//ÉèÖÃµã´óÐ¡ 
+// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");// 设置点大小
+// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");// 设置点大小   
+// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");// 设置点大小 
 // 
 // 	viewer->addCoordinateSystem();
 // 	viewer->spin();
@@ -404,9 +404,9 @@ void ObjectbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud, const Po
 //     viewer->addPointCloud(FP_cloud, cloud_color2, "PointCloud2");
 //     pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color3(FN_cloud, 0, 0, 255);//蓝色表示FN
 //     viewer->addPointCloud(FN_cloud, cloud_color3, "PointCloud3");
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");//ÉèÖÃµã´óÐ¡
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");//ÉèÖÃµã´óÐ¡   
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");//ÉèÖÃµã´óÐ¡ 
+//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");// 设置点大小
+//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");// 设置点大小   
+//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");// 设置点大小 
 // 
 //     viewer->addCoordinateSystem();
 //     viewer->spin();
@@ -464,14 +464,3 @@ int main()
 
     return 1;
 }
-
-// 运行程序: Ctrl + F5 或调试 >“开始执行(不调试)”菜单
-// 调试程序: F5 或调试 >“开始调试”菜单
-
-// 入门使用技巧: 
-//   1. 使用解决方案资源管理器窗口添加/管理文件
-//   2. 使用团队资源管理器窗口连接到源代码管理
-//   3. 使用输出窗口查看生成输出和其他消息
-//   4. 使用错误列表窗口查看错误
-//   5. 转到“项目”>“添加新项”以创建新的代码文件，或转到“项目”>“添加现有项”以将现有代码文件添加到项目
-//   6. 将来，若要再次打开此项目，请转到“文件”>“打开”>“项目”并选择 .sln 文件

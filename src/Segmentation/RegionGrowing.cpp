@@ -22,7 +22,7 @@ RegionGrowing::RegionGrowing(
 
 int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& unclustered)
 {
-	// Step 1: ´´½¨kdtree£¬Íê³É·¨ÏòÁ¿ºÍÇúÂÊµÄ¼ÆËã
+	// Step 1: åˆ›å»ºkdtreeï¼Œå®Œæˆæ³•å‘é‡å’Œæ›²ç‡çš„è®¡ç®—
 	cout << "Creating KD tree..." << endl;
 	if (tree == NULL)
 		tree.reset(new search::KdTree<PointXYZ>);
@@ -37,7 +37,7 @@ int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& u
 	normal_estimator.setKSearch(para.k);
 	normal_estimator.compute(*normals);
 
-	// Step 2: Éú³¤Ç°×¼±¸
+	// Step 2: ç”Ÿé•¿å‰å‡†å¤‡
 	cout << "Determing the neighbourhood of each point..." << endl;
 	int pts_num = cloud->points.size();
 	vector<vector<int>> point_neighbourhood;
@@ -49,13 +49,13 @@ int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& u
 		point_neighbourhood.push_back(nb_indices);
 	}
 
-	vector<bool> point_flags;	// ±ê¼ÇµãÊÇ·ñ±»¾ÛÀà
+	vector<bool> point_flags;	// æ ‡è®°ç‚¹æ˜¯å¦è¢«èšç±»
 	point_flags.resize(pts_num, false);
 
-	// ½«µãË÷ÒıºÅ°´ÇúÂÊ´ÓĞ¡µ½´óÅÅĞò
+	// å°†ç‚¹ç´¢å¼•å·æŒ‰æ›²ç‡ä»å°åˆ°å¤§æ’åº
 	vector<int> sorted_curvature_indices = sortCurvatures();
 
-	// Step 3: ½øĞĞÇøÓòÉú³¤
+	// Step 3: è¿›è¡ŒåŒºåŸŸç”Ÿé•¿
 	cout << "Region growing..." << endl;
 	clusters.resize(0);
 	unclustered.resize(0);
@@ -63,7 +63,7 @@ int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& u
 	do
 	{
 		clock_t time0 = clock();
-		// Ò»´ÎÑ­»·ÎªÒ»¸öµ¥´ÎÉú³¤
+		// ä¸€æ¬¡å¾ªç¯ä¸ºä¸€ä¸ªå•æ¬¡ç”Ÿé•¿
 		vector<int> inliers;
 		vector<int> seeds;
 		vector<bool> point_visited_flags;
@@ -90,10 +90,10 @@ int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& u
 				if (dot_product > cos_thera_threshold)
 				{
 					if ((*normals)[nb_p_idx].curvature < para.curvature_threshold)
-						// ÈôÂú×ããĞÖµÌõ¼ş£¬Ôò½«ÁÚÓòµã×÷ÎªĞÂµÄÖÖ×Óµã¼ÓÈëµ½seedsÖĞ
-						// ¸Ãµã»áÔÚ´ÓseedsÖĞÈ¡³öÊ±¹éÀàµ½µ±Ç°clusterÖĞ
+						// è‹¥æ»¡è¶³é˜ˆå€¼æ¡ä»¶ï¼Œåˆ™å°†é‚»åŸŸç‚¹ä½œä¸ºæ–°çš„ç§å­ç‚¹åŠ å…¥åˆ°seedsä¸­
+						// è¯¥ç‚¹ä¼šåœ¨ä»seedsä¸­å–å‡ºæ—¶å½’ç±»åˆ°å½“å‰clusterä¸­
 						seeds.push_back(nb_p_idx);
-					else inliers.push_back(nb_p_idx);	// ½«ÁÚÓòµã¼ÓÈëµ½µ±Ç°clusterÖĞ
+					else inliers.push_back(nb_p_idx);	// å°†é‚»åŸŸç‚¹åŠ å…¥åˆ°å½“å‰clusterä¸­
 				}
 			}
 		}
@@ -107,7 +107,7 @@ int RegionGrowing::doRegionGrowing(vector<vector<int>>& clusters, vector<int>& u
 		}
 		else unclustered.insert(unclustered.end(), inliers.begin(), inliers.end());
 
-		// ½«ĞÂÉú³¤³ÉµÄclusterÖĞµÄµã¶ÔÓ¦µÄ±ê¼Ç½øĞĞ¸üĞÂ£¬²¢½«ÕâĞ©µã´ÓÅÅĞò½á¹ûÖĞÉ¾³ı
+		// å°†æ–°ç”Ÿé•¿æˆçš„clusterä¸­çš„ç‚¹å¯¹åº”çš„æ ‡è®°è¿›è¡Œæ›´æ–°ï¼Œå¹¶å°†è¿™äº›ç‚¹ä»æ’åºç»“æœä¸­åˆ é™¤
 		for (int i = 0; i < inliers.size(); i++)
 		{
 			point_flags[inliers[i]] = true;

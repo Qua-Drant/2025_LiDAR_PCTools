@@ -18,40 +18,40 @@ RANSACPlane::~RANSACPlane()
 }
 
 
-// ½âËãÆ½ÃæÏµÊıº¯ÊıcomputePlaneCoefficients()
-/*Èë²Î£ºpt_indices, cloudÖĞ3¸öµãµÄË÷ÒıºÅ  ³ö²Î£ºcoefficient, ÄâºÏÆ½ÃæµÄÏµÊı  ·µ»Ø£º3µã¹²ÃæÊ±·µ»Øtrue, ·ñÔò·µ»Øfalse */
+// è§£ç®—å¹³é¢ç³»æ•°å‡½æ•°computePlaneCoefficients()
+/*å…¥å‚ï¼špt_indices, cloudä¸­3ä¸ªç‚¹çš„ç´¢å¼•å·  å‡ºå‚ï¼šcoefficient, æ‹Ÿåˆå¹³é¢çš„ç³»æ•°  è¿”å›ï¼š3ç‚¹å…±é¢æ—¶è¿”å›true, å¦åˆ™è¿”å›false */
 bool RANSACPlane::computePlaneCoefficients(int* pt_indices, Vector4f& coefficient)
 {
 	if (pt_indices[0] == pt_indices[1] || pt_indices[1] == pt_indices[2] || pt_indices[2] == pt_indices[0])
 		return false;
-	// »ñÈ¡3µã×ø±ê
+	// è·å–3ç‚¹åæ ‡
 	Array4fMap p0 = (*cloud)[pt_indices[0]].getArray4fMap();
 	Array4fMap p1 = (*cloud)[pt_indices[1]].getArray4fMap();
 	Array4fMap p2 = (*cloud)[pt_indices[2]].getArray4fMap();
 
-	// ¼ì²é3µãÊÇ·ñ¹²Ïß
+	// æ£€æŸ¥3ç‚¹æ˜¯å¦å…±çº¿
 	Array4f p1p0 = p1 - p0;
 	Array4f p2p0 = p2 - p0;
 	Array4f dy1dy2 = p1p0 / p2p0;
 	if ((dy1dy2[0] == dy1dy2[1] && dy1dy2[2] == dy1dy2[1]))
 		return false;
 
-	// ¼ÆËã3µãÆ½ÃæµÄ·¨ÏòÁ¿
+	// è®¡ç®—3ç‚¹å¹³é¢çš„æ³•å‘é‡
 	coefficient[0] = (p1p0[1] * p2p0[2] - p1p0[2] * p2p0[1]);
 	coefficient[1] = (p1p0[2] * p2p0[0] - p1p0[0] * p2p0[2]);
 	coefficient[2] = (p1p0[0] * p2p0[1] - p1p0[1] * p2p0[0]);
 	coefficient[3] = 0.0;
 
-	// ¹éÒ»»¯
+	// å½’ä¸€åŒ–
 	coefficient.normalize();
 
-	// ¼ÆËãd
+	// è®¡ç®—d
 	coefficient[3] = -1.0 * (coefficient.template head<4>().dot(p0.matrix()));
 	return true;
 }
 
-// ²éÕÒ¾àÆ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµãµÄº¯ÊıfindUnclusteredPointsWithinDistance()
-/*Èë²Î£ºcoefficient, Æ½ÃæÏµÊı  unclustered, Î´·ÖÀàµãË÷Òı¼¯  ³ö²Î£ºinliers, ¾àÆ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµãË÷Òı¼¯  distance, Æ½Ãæµ½µãµÄ¾àÀë*/ 
+// æŸ¥æ‰¾è·å¹³é¢åœ¨å®¹å·®èŒƒå›´å†…çš„ç‚¹çš„å‡½æ•°findUnclusteredPointsWithinDistance()
+/*å…¥å‚ï¼šcoefficient, å¹³é¢ç³»æ•°  unclustered, æœªåˆ†ç±»ç‚¹ç´¢å¼•é›†  å‡ºå‚ï¼šinliers, è·å¹³é¢åœ¨å®¹å·®èŒƒå›´å†…çš„ç‚¹ç´¢å¼•é›†  distance, å¹³é¢åˆ°ç‚¹çš„è·ç¦»*/ 
 void RANSACPlane::findUnclusteredPointsWithinDistance(const Vector4f& coefficient,
 	const vector<int>& unclustered, vector<int>& inliers, float& distance)
 {
@@ -73,40 +73,40 @@ void RANSACPlane::findUnclusteredPointsWithinDistance(const Vector4f& coefficien
 
 int RANSACPlane::segment(vector<vector<int>>& clusters, vector<int>& unclustered)
 {
-	// 1. ·Ö¸îÇ°×¼±¸
-	// »ñÈ¡ÊäÈëµãÔÆcloudÖĞµãµÄ¸öÊıpts_num
+	// 1. åˆ†å‰²å‰å‡†å¤‡
+	// è·å–è¾“å…¥ç‚¹äº‘cloudä¸­ç‚¹çš„ä¸ªæ•°pts_num
 	int pts_num = cloud->size();
 	vector<int> inliers;
 
-	// ½«Î´·ÖÀàµãË÷Òı¼¯unclustered´óĞ¡³õÊ¼»¯Îªpts_num£¬ÔªËØ°´µİÔöË³ĞòÅÅÁĞ
+	// å°†æœªåˆ†ç±»ç‚¹ç´¢å¼•é›†unclusteredå¤§å°åˆå§‹åŒ–ä¸ºpts_numï¼Œå…ƒç´ æŒ‰é€’å¢é¡ºåºæ’åˆ—
 	unclustered.resize(pts_num);
 	iota(unclustered.begin(), unclustered.end(), 0);
 
-	// 2. µ±Î´·ÖÀàµãË÷Òı¼¯unclusteredÖĞµÄÔªËØ¸öÊı¶àÓÚ3¸öÊ±£¬Ö´ĞĞÒÔÏÂ²Ù×÷
+	// 2. å½“æœªåˆ†ç±»ç‚¹ç´¢å¼•é›†unclusteredä¸­çš„å…ƒç´ ä¸ªæ•°å¤šäº3ä¸ªæ—¶ï¼Œæ‰§è¡Œä»¥ä¸‹æ“ä½œ
 	while (unclustered.size() > 3)
 	{
-		// ÀûÓÃRANSAC´ÓÎ´¹éÀàµÄµãÖĞÑ°ÕÒÒ»¸ö¿ÉÄâºÏÆ½ÃæµÄµã¼¯
+		// åˆ©ç”¨RANSACä»æœªå½’ç±»çš„ç‚¹ä¸­å¯»æ‰¾ä¸€ä¸ªå¯æ‹Ÿåˆå¹³é¢çš„ç‚¹é›†
 		inliers.resize(0);
 		float error = FLT_MAX;
 		for (int itr_num = 0; itr_num < param.max_iteration_num; itr_num++)
 		{
-			// ¢Ù ´ÓÎ´¹éÀàµÄµãÖĞËæ»úÑ¡È¡3¸ö²»ÖØ¸´¡¢²»¹²ÏßµÄµã
+			// â‘  ä»æœªå½’ç±»çš„ç‚¹ä¸­éšæœºé€‰å–3ä¸ªä¸é‡å¤ã€ä¸å…±çº¿çš„ç‚¹
 			int random_indices[3];
 			random_indices[0] = ((double)rand() / RAND_MAX) * unclustered.size();
 			random_indices[1] = ((double)rand() / RAND_MAX) * unclustered.size();
 			random_indices[2] = ((double)rand() / RAND_MAX) * unclustered.size();
 
 			Vector4f coefficient;
-			// ÓÃcomputePlaneCoefficients()º¯ÊıÅĞ¶ÏÕâ3¸öµãÊÇ·ñ¹²Ãæ
+			// ç”¨computePlaneCoefficients()å‡½æ•°åˆ¤æ–­è¿™3ä¸ªç‚¹æ˜¯å¦å…±é¢
 			if (computePlaneCoefficients(random_indices, coefficient))
 			{
-				// ¢Ú Ñ°ÕÒ¾àÀëµ±Ç°Æ½ÃæÔÚÈİ²î·¶Î§ÄÚµÄµã
+				// â‘¡ å¯»æ‰¾è·ç¦»å½“å‰å¹³é¢åœ¨å®¹å·®èŒƒå›´å†…çš„ç‚¹
 				vector<int> inliers_temp;
 				inliers_temp.resize(0);
 				float distance = 0;
 				this->findUnclusteredPointsWithinDistance(coefficient, unclustered, inliers_temp, distance);
 
-				// ¢Û ÅĞ¶ÏÊÇ·ñ±ÈÒÑ¼ÇÂ¼½á¹û¸üÓÅ£¬ÊÇÔò¸üĞÂ
+				// â‘¢ åˆ¤æ–­æ˜¯å¦æ¯”å·²è®°å½•ç»“æœæ›´ä¼˜ï¼Œæ˜¯åˆ™æ›´æ–°
 				if (inliers_temp.size() > inliers.size())
 				{
 					inliers = inliers_temp;
@@ -116,12 +116,12 @@ int RANSACPlane::segment(vector<vector<int>>& clusters, vector<int>& unclustered
 			else continue;
 		}
 
-		// Èô¾­¹ı×î´ó´ÎÊıµü´úºó£¬µÃµ½µÄinliersÖĞµãµÄ¸öÊı´óÓÚ¹æ¶¨µÄ×îĞ¡Êı£¬ÔòËµÃ÷ÊÇÓĞĞ§·Ö¸î
+		// è‹¥ç»è¿‡æœ€å¤§æ¬¡æ•°è¿­ä»£åï¼Œå¾—åˆ°çš„inliersä¸­ç‚¹çš„ä¸ªæ•°å¤§äºè§„å®šçš„æœ€å°æ•°ï¼Œåˆ™è¯´æ˜æ˜¯æœ‰æ•ˆåˆ†å‰²
 		if (inliers.size() > param.min_pts)
 		{
 			clusters.push_back(inliers);
 			cout << "clustered + 1" << endl;
-			// ½«inliersÖĞµÄµã´ÓunclusteredÖĞÉ¾³ı
+			// å°†inliersä¸­çš„ç‚¹ä»unclusteredä¸­åˆ é™¤
 			for (int i = 0; i < inliers.size(); i++)
 			{
 				vector<int>::iterator itr = find(unclustered.begin(), unclustered.end(), inliers[i]);
