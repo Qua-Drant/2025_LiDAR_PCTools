@@ -1,174 +1,155 @@
-﻿// TreeDetectionEvaluation.cpp : 此文件包含 "main" 函数。程序执行将在此处开始并结束。
-//
+﻿#include "../common/cli_utils.h"
 
-#include <iostream>
+#include <algorithm>
+#include <cfloat>
 #include <fstream>
-#include <vector>
+#include <iostream>
+#include <limits>
 #include <map>
-#include <pcl/point_types.h>
-#include <pcl/point_cloud.h>
-#include <pcl/kdtree/kdtree_flann.h>
+#include <vector>
 #include <pcl/common/common.h>
 #include <pcl/common/transforms.h>
 #include <pcl/io/pcd_io.h>
-
-#include <pcl/visualization/pcl_visualizer.h>
+#include <pcl/kdtree/kdtree_flann.h>
+#include <pcl/point_cloud.h>
+#include <pcl/point_types.h>
 #include <pcl/visualization/cloud_viewer.h>
+#include <pcl/visualization/pcl_visualizer.h>
 
 using namespace std;
 using namespace pcl;
 
-#define DIS_THRESH 0.01
+// KdTreeFLANN::nearestKSearch 返回欧氏距离的平方，0.01 m^2 对应欧氏距离阈值 0.1 m
+constexpr float DIS_THRESH_SQ = 0.01f;
 
 PointCloud<PointXYZL>::Ptr readLabeldPointCloudfromTXT(const string& fpath)
 {
-    cout << endl <<  "  --> 正在读取 【" << fpath << "】..." << endl;
+    cout << endl << "  --> 正在读取 【" << fpath << "】..." << endl;
     PointCloud<PointXYZL>::Ptr cloud(new PointCloud<PointXYZL>);
     ifstream infile(fpath);
     if (!infile.is_open())
     {
-        cout << "      无法打开文件【" << fpath << "】" << endl;
+        cerr << "      无法打开文件【" << fpath << "】" << endl;
         return NULL;
     }
-    double x, y, z, label;
 
+    double x, y, z, label;
     while (infile >> x >> y >> z >> label)
     {
         PointXYZL p;
-        p.x = x;
-        p.y = y;
-        p.z = z;
-        p.label = int(label);
-        cloud->points.push_back(p);
+        p.x = static_cast<float>(x);
+        p.y = static_cast<float>(y);
+        p.z = static_cast<float>(z);
+        p.label = static_cast<uint32_t>(label > 0 ? int(label) : 0);
+        cloud->push_back(p);
     }
 
     if (cloud->empty())
     {
-        cout << "      点云读取结果为空！" << endl;
+        cerr << "      点云读取结果为空！" << endl;
         return NULL;
     }
-
     return cloud;
 }
 
 int checkTXTFileName(const string& fpath)
 {
-    string extname = fpath.substr(fpath.find_last_of('.') + 1, 3);
-    if (extname == "txt" || extname == "TXT")
-        return 1;
-    else
-        return 0;
+    return pctools::hasExtensionCI(fpath, ".txt") ? 1 : 0;
 }
 
-void PointbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud, const PointCloud<PointXYZL>::Ptr& gt_cloud)
+bool PointbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud,
+    const PointCloud<PointXYZL>::Ptr& gt_cloud,
+    const string& out_dir)
 {
-    vector <int> TP, FP, FN;
+    vector<int> TP, FP, FN;
     KdTreeFLANN<PointXYZL>::Ptr kdtree(new KdTreeFLANN<PointXYZL>);
     kdtree->setInputCloud(res_cloud);
 
     cout << endl << "  -->正在进行基于点的精度计算..." << endl;
     int process = 0;
-    int psize = gt_cloud->size();
+    int psize = static_cast<int>(gt_cloud->size());
     for (int i = 0; i < psize; i++)
     {
-        PointXYZL gt_p = gt_cloud->points[i];
+        const PointXYZL& gt_p = gt_cloud->points[i];
         vector<int> indices;
         vector<float> dises;
-        kdtree->nearestKSearch(gt_p, 1,indices, dises);
-        PointXYZL res_p = res_cloud->points[indices[0]];
-
-        if (gt_p.label > 0) // gt里为true
+        if (kdtree->nearestKSearch(gt_p, 1, indices, dises) <= 0)
         {
-            if (dises[0] > DIS_THRESH) // 若距离大于DIS_THRESH表示在res里没有找到对应的点，则假设res里标记为false
+            if (gt_p.label > 0)
                 FN.push_back(i);
+            continue;
+        }
+        const PointXYZL& res_p = res_cloud->points[indices[0]];
+
+        if (gt_p.label > 0)
+        {
+            if (dises[0] > DIS_THRESH_SQ)
+                FN.push_back(i);
+            else if (res_p.label > 0)
+                TP.push_back(i);
             else
-            {
-                if (res_p.label > 0)
-                    TP.push_back(i);
-                else
-                    FN.push_back(i);
-            }
+                FN.push_back(i);
         }
         else
         {
-            if (dises[0] <= DIS_THRESH && res_p.label > 0)
+            if (dises[0] <= DIS_THRESH_SQ && res_p.label > 0)
                 FP.push_back(i);
-        }    
+        }
 
-        int pro = (int((float)i / psize * 10));
-        if ( pro > process)
+        int pro = int(static_cast<float>(i) / psize * 10);
+        if (pro > process)
         {
             process = pro;
-            cout << "   " << process*10 << "%";
+            cout << "   " << process * 10 << "%";
         }
     }
     cout << "   100%";
 
-    float precision = (float)TP.size() / (float)(TP.size() + FP.size());
-    float recall = (float)TP.size() / (float)(TP.size() + FN.size());
-    float F_score = 2 * precision * recall / (precision + recall);
+    float precision = (TP.size() + FP.size() > 0)
+        ? (static_cast<float>(TP.size()) / static_cast<float>(TP.size() + FP.size()))
+        : 0.0f;
+    float recall = (TP.size() + FN.size() > 0)
+        ? (static_cast<float>(TP.size()) / static_cast<float>(TP.size() + FN.size()))
+        : 0.0f;
+    float F_score = (precision + recall > 0.0f)
+        ? (2.0f * precision * recall / (precision + recall))
+        : 0.0f;
+
     cout.precision(4);
     cout << endl
-        << "      ------------基于点的精度评价结果--------------------------" << endl
-        << "         precision = " << precision * 100 << "%%" << endl
-        << "         recall  = " << recall * 100 << "%%" << endl
-        << "         F-score  = " << F_score * 100 << "%%" << endl
-        << "      ---------------------------------------------------------" << endl;
-    
-    PointCloud<PointXYZ>::Ptr TP_cloud, FP_cloud, FN_cloud;
-    TP_cloud = PointCloud<PointXYZ>::Ptr(new PointCloud<PointXYZ>());
-    FP_cloud = PointCloud<PointXYZ>::Ptr(new PointCloud<PointXYZ>());
-    FN_cloud = PointCloud<PointXYZ>::Ptr(new PointCloud<PointXYZ>());
+         << "      ------------基于点的精度评价结果--------------------------" << endl
+         << "         precision = " << precision * 100 << "%" << endl
+         << "         recall  = " << recall * 100 << "%" << endl
+         << "         F-score  = " << F_score * 100 << "%" << endl
+         << "      ---------------------------------------------------------" << endl;
+
+    PointCloud<PointXYZ>::Ptr TP_cloud(new PointCloud<PointXYZ>());
+    PointCloud<PointXYZ>::Ptr FP_cloud(new PointCloud<PointXYZ>());
+    PointCloud<PointXYZ>::Ptr FN_cloud(new PointCloud<PointXYZ>());
     copyPointCloud(*gt_cloud, TP, *TP_cloud);
     copyPointCloud(*gt_cloud, FP, *FP_cloud);
     copyPointCloud(*gt_cloud, FN, *FN_cloud);
 
-	// 保存
-	cout << endl << "  --> 请输入精度评定结果的保存路径（文件夹）:";
-	string dir;
-	cin >> dir;
-
     cout << endl << "  --> 正在保存精度评定结果..." << endl;
-	string s = dir.substr(dir.length() - 1, 1);
-	if (s != "\\" && s != "/")
-		dir += "\\";
-	string savepath;
-	savepath = dir + "point_based_true_positive.pcd";
-    io::savePCDFile(savepath, *TP_cloud);
-    savepath = dir + "point_based_false_positive.pcd";
-    io::savePCDFile(savepath, *FP_cloud);
-    savepath = dir + "point_based_false_negative.pcd";
-    io::savePCDFile(savepath, *FN_cloud);
+    string dir = pctools::ensureTrailingSlash(out_dir);
+    if (!TP_cloud->empty() && io::savePCDFile(dir + "point_based_true_positive.pcd", *TP_cloud) == -1)
+        return false;
+    if (!FP_cloud->empty() && io::savePCDFile(dir + "point_based_false_positive.pcd", *FP_cloud) == -1)
+        return false;
+    if (!FN_cloud->empty() && io::savePCDFile(dir + "point_based_false_negative.pcd", *FN_cloud) == -1)
+        return false;
     cout << endl << "  --> 完成！" << endl;
-
-
-//     // 可视化
-// 	boost::shared_ptr<pcl::visualization::PCLVisualizer> viewer(new pcl::visualization::PCLVisualizer("Point-based evaluation result:"));
-// 	viewer->setBackgroundColor(1.0, 1.0, 1.0);
-// 	pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color1(TP_cloud, 255, 255, 0);//黄色表示TP
-// 	viewer->addPointCloud(TP_cloud, cloud_color1, "PointCloud1");
-// 	pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color2(FP_cloud, 255, 0, 0);//红色表示FP
-// 	viewer->addPointCloud(FP_cloud, cloud_color2, "PointCloud2");
-// 	pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color3(FN_cloud, 0, 0, 255);//蓝色表示FN
-// 	viewer->addPointCloud(FN_cloud, cloud_color3, "PointCloud3");
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");// 设置点大小
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");// 设置点大小   
-// 	viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");// 设置点大小 
-// 
-// 	viewer->addCoordinateSystem();
-// 	viewer->spin();
+    return true;
 }
 
-struct Tree 
+struct Tree
 {
     Tree()
     {
         pts = NULL;
-        min_p = PointXYZ(FLT_MAX, FLT_MAX, FLT_MAX);
-        max_p = PointXYZ(FLT_MIN, FLT_MIN, FLT_MIN);
-    };
-    ~Tree()
-    {};
+        min_p = PointXYZ(numeric_limits<float>::max(), numeric_limits<float>::max(), numeric_limits<float>::max());
+        max_p = PointXYZ(numeric_limits<float>::lowest(), numeric_limits<float>::lowest(), numeric_limits<float>::lowest());
+    }
     PointCloud<PointXYZL>::Ptr pts;
     PointXYZ min_p;
     PointXYZ max_p;
@@ -178,35 +159,34 @@ struct Tree
 vector<Tree> getTrees(const PointCloud<PointXYZL>::Ptr& cloud)
 {
     map<int, vector<int>> trees;
-    for (int i = 0; i < cloud->size(); i++)
+    for (int i = 0; i < static_cast<int>(cloud->size()); i++)
     {
-        int label = cloud->points[i].label;
+        int label = static_cast<int>(cloud->points[i].label);
         if (label == 0)
-           continue;
-
+            continue;
         trees[label].push_back(i);
     }
 
     vector<Tree> Ts;
-    for (map<int, vector<int>>::iterator itr = trees.begin(); itr != trees.end(); itr++)
+    for (auto itr = trees.begin(); itr != trees.end(); ++itr)
     {
-        PointCloud<PointXYZL>::Ptr pts(new  PointCloud<PointXYZL>());
-        PointCloud<PointXYZ>::Ptr pts_xyz(new  PointCloud<PointXYZ>());
+        if (itr->second.size() < 20)
+            continue;
+        PointCloud<PointXYZL>::Ptr pts(new PointCloud<PointXYZL>());
+        PointCloud<PointXYZ>::Ptr pts_xyz(new PointCloud<PointXYZ>());
         copyPointCloud(*cloud, itr->second, *pts);
         copyPointCloud(*cloud, itr->second, *pts_xyz);
-        if (pts->size() < 20)
-            continue;
+
         PointXYZ minp, maxp;
         getMinMax3D(*pts_xyz, minp, maxp);
         Eigen::Vector4f centroid;
         compute3DCentroid(*pts_xyz, centroid);
-        
+
         Tree a_tree;
         a_tree.pts = pts;
         a_tree.min_p = minp;
         a_tree.max_p = maxp;
         a_tree.centroid = PointXYZ(centroid[0], centroid[1], centroid[2]);
-
         Ts.push_back(a_tree);
     }
     return Ts;
@@ -217,250 +197,270 @@ int areSameTrees(const Tree& ref_tree, const Tree& test_tree)
     if (ref_tree.min_p.x >= test_tree.max_p.x || ref_tree.max_p.x <= test_tree.min_p.x ||
         ref_tree.min_p.y >= test_tree.max_p.y || ref_tree.max_p.y <= test_tree.min_p.y ||
         ref_tree.min_p.z >= test_tree.max_p.z || ref_tree.max_p.z <= test_tree.min_p.z)
-        return 0; // 返回0说明两颗树完全不相交
+        return 0;
 
     KdTreeFLANN<PointXYZL>::Ptr kdtree(new KdTreeFLANN<PointXYZL>);
     kdtree->setInputCloud(ref_tree.pts);
-    
-    int num = 0; 
 
+    int num = 0;
     vector<int> nb_indices;
     vector<float> nb_distances;
-    for (int i = 0; i < test_tree.pts->size(); i++)
+    for (size_t i = 0; i < test_tree.pts->size(); i++)
     {
-        PointXYZL search_p = test_tree.pts->points[i];
-        kdtree->nearestKSearch(search_p, 1, nb_indices, nb_distances);
-        if (nb_distances[0] < DIS_THRESH)
+        if (kdtree->nearestKSearch(test_tree.pts->points[i], 1, nb_indices, nb_distances) > 0 &&
+            nb_distances[0] < DIS_THRESH_SQ)
             num++;
     }
 
-    float overlap1 = (float)(num) / ref_tree.pts->size();
-    float overlap2 = (float)(num) / test_tree.pts->size();
-
-    if (overlap1 >= 0.5 && overlap2 >= 0.5)
-        return 1;  // 返回1说明认为两颗树是同一颗树
-
-    else
-        return 0;
-
-    /*
-    if (overlap1 >= 0.5 && overlap2 < 0.5)
-        return -1; // 返回-1， 说明结果树即test_tree为false positive
-
-    if (overlap1 < 0.5 && overlap2 >= 0.5)
-        return -2; // 返回-2， 说明gt树为false negative
-
-    if (overlap1 < 0.5 && overlap2 < 0.5)
-        return 0;// 返回0说明两颗树完全不相交*/
-
-
+    float overlap1 = static_cast<float>(num) / static_cast<float>(ref_tree.pts->size());
+    float overlap2 = static_cast<float>(num) / static_cast<float>(test_tree.pts->size());
+    return (overlap1 >= 0.5f && overlap2 >= 0.5f) ? 1 : 0;
 }
 
-void ObjectbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud, const PointCloud<PointXYZL>::Ptr& gt_cloud)
+bool ObjectbasedEvaluation(const PointCloud<PointXYZL>::Ptr& res_cloud,
+    const PointCloud<PointXYZL>::Ptr& gt_cloud,
+    const string& out_dir)
 {
     vector<Tree> res_trees = getTrees(res_cloud);
     vector<Tree> gt_trees = getTrees(gt_cloud);
 
     PointCloud<PointXYZ>::Ptr res_tree_centroids(new PointCloud<PointXYZ>());
     PointCloud<PointXYZ>::Ptr gt_tree_centroids(new PointCloud<PointXYZ>());
-
-    for (int i = 0; i < res_trees.size(); i++)
+    for (size_t i = 0; i < res_trees.size(); i++)
         res_tree_centroids->push_back(res_trees[i].centroid);
-    for (int i = 0; i < gt_trees.size(); i++)
+    for (size_t i = 0; i < gt_trees.size(); i++)
         gt_tree_centroids->push_back(gt_trees[i].centroid);
 
-
     int TP = 0, FN = 0, FP = 0;
-	PointCloud<PointXYZL>::Ptr TP_cloud, FP_cloud, FN_cloud;
-	TP_cloud = PointCloud<PointXYZL>::Ptr(new PointCloud<PointXYZL>());
-	FP_cloud = PointCloud<PointXYZL>::Ptr(new PointCloud<PointXYZL>());
-	FN_cloud = PointCloud<PointXYZL>::Ptr(new PointCloud<PointXYZL>());
+    PointCloud<PointXYZL>::Ptr TP_cloud(new PointCloud<PointXYZL>());
+    PointCloud<PointXYZL>::Ptr FP_cloud(new PointCloud<PointXYZL>());
+    PointCloud<PointXYZL>::Ptr FN_cloud(new PointCloud<PointXYZL>());
 
     KdTreeFLANN<PointXYZ>::Ptr kdtree(new KdTreeFLANN<PointXYZ>);
-    kdtree->setInputCloud(res_tree_centroids);
+    if (!res_tree_centroids->empty())
+        kdtree->setInputCloud(res_tree_centroids);
 
     cout << endl << "  -->正在进行基于对象的精度计算..." << endl;
-	int process = 0;
-	int tsize = gt_trees.size();
+    int process = 0;
+    int tsize = static_cast<int>(gt_trees.size());
     vector<bool> res_flags(res_trees.size(), false);
-    for (int i = 0; i < gt_trees.size(); i++)
+    for (int i = 0; i < tsize; i++)
     {
         int same_trees = 0;
-
-        vector<int> indices;
-        vector<float> distances;
-
-        kdtree->nearestKSearch(gt_tree_centroids->points[i],2 /*res_tree_centroids->size()*/, indices, distances);
-
-        for(int j = 0; j < indices.size(); j++)
+        if (!res_trees.empty())
         {
-            if (!res_flags[indices[j]])
+            vector<int> indices;
+            vector<float> distances;
+            int k_search = std::min<int>(static_cast<int>(res_trees.size()), 5);
+            int found = kdtree->nearestKSearch(gt_tree_centroids->points[i], k_search, indices, distances);
+            for (int j = 0; j < found; j++)
             {
-                if (areSameTrees(gt_trees[i], res_trees[indices[0]]) == 1)
+                int cand = indices[j];
+                if (!res_flags[cand] && areSameTrees(gt_trees[i], res_trees[cand]) == 1)
                 {
                     same_trees = 1;
+                    res_flags[cand] = true;
+                    break;
                 }
-                res_flags[indices[0]] = true;
-                break;
             }
- 
         }
-
-
-        /*
-        for (int j = 0; j < res_trees.size(); j++)
-        {
-           if (res_flags[j])
-               continue;
-  
-            if (areSameTrees(gt_trees[i], kdtree, res_trees[j]) == 1)
-            {
-                same_trees = 1;
-                res_flags[j] = true;
-                //break;
-            }
-        }*/
 
         if (same_trees == 1)
         {
             TP++;
             TP_cloud->insert(TP_cloud->end(), gt_trees[i].pts->begin(), gt_trees[i].pts->end());
         }
-        
-        // 若遍历完之后仍没有找到相同的树，说明gt_tree为false negative
-        if (same_trees == 0)
+        else
         {
             FN++;
             FN_cloud->insert(FN_cloud->end(), gt_trees[i].pts->begin(), gt_trees[i].pts->end());
         }
 
-		int pro = (int((float)i / tsize * 10));
-		if (pro > process)
-		{
-			process = pro;
-			cout << "  " << process * 10 << "%";
-		}
+        int pro = int(static_cast<float>(i) / std::max(1, tsize) * 10);
+        if (pro > process)
+        {
+            process = pro;
+            cout << "  " << process * 10 << "%";
+        }
     }
 
-    // res_flags中没有被标记的，则为 false positive
-    for (int i = 0; i < res_flags.size(); i++)
+    for (size_t i = 0; i < res_flags.size(); i++)
     {
-        if (res_flags[i] == true)
+        if (res_flags[i])
             continue;
-
         FP++;
         FP_cloud->insert(FP_cloud->end(), res_trees[i].pts->begin(), res_trees[i].pts->end());
     }
     cout << "  100%";
-   
-    float precision = (float)TP / (float)(TP + FP);
-    float recall = (float)TP / (float)(TP + FN);
-    float F_score = 2 * precision * recall / (precision + recall);
-    cout.precision(4);
-	cout << endl
-		<< "      ------------基于对象的精度评价结果------------------------" << endl
-        << "         No. of TP = " << TP << endl
-        << "         No. of FP = " << FP << endl
-        << "         No. of FN = " << FN << endl
-		<< "         precision = " << precision * 100 << "%" << endl
-		<< "         recall  = " << recall * 100 << "%" << endl
-		<< "         F-score  = " << F_score * 100 << "%" << endl
-		<< "      ---------------------------------------------------------" << endl;
-    
 
-	// 保存
-	cout << endl << "  --> 请输入精度评定结果的保存路径（文件夹）:";
-	string dir;
-	cin >> dir;
+    float precision = (TP + FP > 0) ? (static_cast<float>(TP) / static_cast<float>(TP + FP)) : 0.0f;
+    float recall = (TP + FN > 0) ? (static_cast<float>(TP) / static_cast<float>(TP + FN)) : 0.0f;
+    float F_score = (precision + recall > 0.0f) ? (2.0f * precision * recall / (precision + recall)) : 0.0f;
+    cout.precision(4);
+    cout << endl
+         << "      ------------基于对象的精度评价结果------------------------" << endl
+         << "         No. of TP = " << TP << endl
+         << "         No. of FP = " << FP << endl
+         << "         No. of FN = " << FN << endl
+         << "         precision = " << precision * 100 << "%" << endl
+         << "         recall  = " << recall * 100 << "%" << endl
+         << "         F-score  = " << F_score * 100 << "%" << endl
+         << "      ---------------------------------------------------------" << endl;
 
     cout << endl << "  --> 正在保存精度评定结果..." << endl;
-	string s = dir.substr(dir.length() - 1, 1);
-	if (s != "\\" && s != "/")
-		dir += "\\";
-	string savepath;
-	savepath = dir + "object_based_true_positive.pcd";
+    string dir = pctools::ensureTrailingSlash(out_dir);
     if (TP_cloud->empty())
         cout << " TP为0!" << endl;
-    else
-	    io::savePCDFile(savepath, *TP_cloud);
-	savepath = dir + "object_based_false_positive.pcd";
+    else if (io::savePCDFile(dir + "object_based_true_positive.pcd", *TP_cloud) == -1)
+        return false;
+
     if (FP_cloud->empty())
         cout << "FP为0！" << endl;
-    else
-	    io::savePCDFile(savepath, *FP_cloud);
-	savepath = dir + "object_based_false_negative.pcd";
+    else if (io::savePCDFile(dir + "object_based_false_positive.pcd", *FP_cloud) == -1)
+        return false;
+
     if (FN_cloud->empty())
         cout << " FN为0！" << endl;
-    else
-	    io::savePCDFile(savepath, *FN_cloud);
-    cout << endl << "  --> 完成！" << endl;
+    else if (io::savePCDFile(dir + "object_based_false_negative.pcd", *FN_cloud) == -1)
+        return false;
 
-//     // 可视化
-//     boost::shared_ptr<pcl::visualization::PCLVisualizer> viewer(new pcl::visualization::PCLVisualizer("Object-based evaluation result:"));
-//     viewer->setBackgroundColor(1.0, 1.0, 1.0);
-//     pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color1(TP_cloud, 255, 255, 0);//黄色表示TP
-//     viewer->addPointCloud(TP_cloud, cloud_color1, "PointCloud1");
-//     pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color2(FP_cloud, 255, 0, 0);//红色表示FP
-//     viewer->addPointCloud(FP_cloud, cloud_color2, "PointCloud2");
-//     pcl::visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color3(FN_cloud, 0, 0, 255);//蓝色表示FN
-//     viewer->addPointCloud(FN_cloud, cloud_color3, "PointCloud3");
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");// 设置点大小
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");// 设置点大小   
-//     viewer->setPointCloudRenderingProperties(pcl::visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud3");// 设置点大小 
-// 
-//     viewer->addCoordinateSystem();
-//     viewer->spin();
+    cout << endl << "  --> 完成！" << endl;
+    return true;
 }
 
-int main()
+// 用法：TreeDetectionEvaluation.exe [提取结果.txt] [真值.txt] [输出目录] [--mode both|point|object]
+int main(int argc, char* argv[])
 {
-    cout << " -------------请按照指示操作--------------" << endl;
-    cout << "  请输入树木提取结果文件（txt)：";
-    string res_file;
-    cin >> res_file;
-    if (checkTXTFileName(res_file) != 1)
+    pctools::initConsoleUTF8();
+
+    bool has_cli = (argc > 1);
+    string mode = "both";
+    vector<string> pos_args;
+    for (int i = 1; i < argc; ++i)
     {
-        cout << "  提示：输入的不是.txt文件！" << endl;
-        return 0;
+        string arg = pctools::trimQuotesAndSpace(argv[i]);
+        string low = pctools::toLowerASCII(arg);
+        if (low == "--help" || low == "-h")
+        {
+            cout << "用法: TreeDetectionEvaluation.exe [result.txt] [gt.txt] [output_dir] [--mode both|point|object]" << endl;
+            return 0;
+        }
+        else if (low == "--mode")
+        {
+            if (i + 1 >= argc)
+            {
+                cerr << "错误: --mode 需要参数（both / point / object）。" << endl;
+                return 1;
+            }
+            mode = pctools::toLowerASCII(pctools::trimQuotesAndSpace(argv[++i]));
+            if (mode != "both" && mode != "point" && mode != "object")
+            {
+                cerr << "错误: 无效的评估模式: " << mode << endl;
+                return 1;
+            }
+        }
+        else if (!arg.empty() && arg[0] == '-')
+        {
+            cerr << "未知参数: " << arg << endl;
+            return 1;
+        }
+        else
+        {
+            pos_args.push_back(arg);
+        }
     }
 
-    cout << endl <<  "  请输入树木提取真值文件（txt)：";
+    if (has_cli && (pos_args.size() < 2 || pos_args.size() > 3))
+    {
+        cerr << "用法: TreeDetectionEvaluation.exe <result.txt> <gt.txt> [output_dir] [--mode both|point|object]" << endl;
+        return 1;
+    }
+
+    string res_file;
     string gt_file;
-    cin >> gt_file;
+    string cli_out_dir;
+    if (has_cli)
+    {
+        res_file = pos_args[0];
+        gt_file = pos_args[1];
+        if (pos_args.size() >= 3)
+            cli_out_dir = pos_args[2];
+    }
+    else
+    {
+        cout << " -------------请按照指示操作--------------" << endl;
+        if (!pctools::readInteractiveLine("  请输入树木提取结果文件（txt)：", res_file))
+        {
+            cerr << "  错误：结果文件路径为空！" << endl;
+            return 1;
+        }
+    }
+
+    if (checkTXTFileName(res_file) != 1)
+    {
+        cerr << "  提示：输入的不是 .txt 文件！" << endl;
+        return 1;
+    }
+
+    if (!has_cli)
+    {
+        if (!pctools::readInteractiveLine("  请输入树木提取真值文件（txt)：", gt_file))
+        {
+            cerr << "  错误：真值文件路径为空！" << endl;
+            return 1;
+        }
+    }
+
     if (checkTXTFileName(gt_file) != 1)
     {
-        cout << "  提示：输入的不是.txt文件！" << endl;
-        return 0;
+        cerr << "  提示：输入的不是 .txt 文件！" << endl;
+        return 1;
     }
 
     PointCloud<PointXYZL>::Ptr res_cloud = readLabeldPointCloudfromTXT(res_file);
     if (res_cloud == NULL)
-        return 0;
+        return 1;
 
     PointCloud<PointXYZL>::Ptr gt_cloud = readLabeldPointCloudfromTXT(gt_file);
     if (gt_cloud == NULL)
+        return 1;
+
+    if (has_cli)
+    {
+        if (mode == "both" || mode == "point")
+        {
+            if (!PointbasedEvaluation(res_cloud, gt_cloud, cli_out_dir))
+                return 1;
+        }
+        if (mode == "both" || mode == "object")
+        {
+            if (!ObjectbasedEvaluation(res_cloud, gt_cloud, cli_out_dir))
+                return 1;
+        }
         return 0;
-
-//      if (res_cloud->size() != gt_cloud->size())
-//      {
-//          cout << "请确保结果与真值中的点数及点坐标一致！" << endl;
-//          return 0;
-//      }
-   
-    char option;
-    cout << endl << "  是否进行基于点的精度评定？是（y），否（n）" << endl << "   ";
-    cin >> option;
-    if (option == 'y')
-    {
-        PointbasedEvaluation(res_cloud, gt_cloud);
     }
 
-    cout << endl << "  是否进行基于对象的精度评定？是（y），否（n）" << endl << "   ";
-    cin >> option;
-    if (option == 'y')
+    bool do_point = false;
+    if (!pctools::readInteractiveYesNo("  是否进行基于点的精度评定？是（y），否（n）", do_point))
+        return 1;
+    if (do_point)
     {
-        ObjectbasedEvaluation(res_cloud, gt_cloud);
+        string dir;
+        pctools::readOptionalInteractiveLine("  --> 请输入精度评定结果的保存路径（文件夹，直接回车保存至当前目录）:", dir);
+        if (!PointbasedEvaluation(res_cloud, gt_cloud, dir))
+            return 1;
     }
 
-    return 1;
+    bool do_object = false;
+    if (!pctools::readInteractiveYesNo("  是否进行基于对象的精度评定？是（y），否（n）", do_object))
+        return 1;
+    if (do_object)
+    {
+        string dir;
+        pctools::readOptionalInteractiveLine("  --> 请输入精度评定结果的保存路径（文件夹，直接回车保存至当前目录）:", dir);
+        if (!ObjectbasedEvaluation(res_cloud, gt_cloud, dir))
+            return 1;
+    }
+
+    return 0;
 }

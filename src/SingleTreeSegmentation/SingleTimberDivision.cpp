@@ -1,6 +1,7 @@
 ﻿// 定义PCL_NO_PRECOMPILE宏，表示我们可能会使用自定义点类型，
 // 并且不希望PCL库预编译常见的点类型组合，这在某些情况下可以减少编译时间或解决链接问题。
 #define PCL_NO_PRECOMPILE
+#include "../common/cli_utils.h"
 #include <iostream> // 用于标准输入输出流操作 (例如 cout, cerr)
 #include <vector>   // 用于使用vector动态数组
 #include <cmath>    // 用于数学函数 (例如 sqrt, ceil, pow)
@@ -438,11 +439,10 @@ float calculateDBH_ThreePointFit(const PointCloud<PointXYZI>::Ptr& cloud,
 
     if (candidates.size() < 3) return 0.0f;
 
-    // 2. 多次随机采样三点组合
+    // 2. 多次随机采样三点组合（固定随机种子以保证结果可复现）
     vector<float> valid_radii;
-    random_device rd;
-    mt19937 gen(rd());
-    uniform_int_distribution<> dis(0, candidates.size()-1);
+    mt19937 gen(42);
+    uniform_int_distribution<size_t> dis(0, candidates.size() - 1);
 
     for (int i = 0; i < num_iterations; ++i) {
         int idx1 = dis(gen);
@@ -530,26 +530,44 @@ PointCloud<PointXYZI>::Ptr loadXYZILabelTXT(const string& filename) {
 // 用法：SingleTreeSegmentation.exe [输入TXT点云] [输出目录]
 // 未给参数时按提示输入。输入TXT每行为 x y z intensity label。
 int main(int argc, char* argv[]) {
+    pctools::initConsoleUTF8();
     ProcessingContext context;
 
-    string infpath;
-    if (argc > 1) {
-        infpath = argv[1];
-    } else {
-        cout << "请输入用于单木分割的TXT点云文件路径（每行 x y z intensity label）: " << endl;
-        getline(cin, infpath);
+    bool has_cli = (argc > 1);
+    vector<string> pos_args;
+    for (int i = 1; i < argc; ++i) {
+        string arg = pctools::trimQuotesAndSpace(argv[i]);
+        string low = pctools::toLowerASCII(arg);
+        if (low == "--help" || low == "-h") {
+            cout << "用法: SingleTreeSegmentation.exe [input_xyzil.txt] [output_dir]" << endl;
+            return 0;
+        } else if (!arg.empty() && arg[0] == '-') {
+            cerr << "未知参数: " << arg << endl;
+            return 1;
+        } else {
+            pos_args.push_back(arg);
+        }
+    }
+    if (pos_args.size() > 2) {
+        cerr << "用法: SingleTreeSegmentation.exe [input_xyzil.txt] [output_dir]" << endl;
+        return 1;
     }
 
+    string infpath;
     string path;
-    if (argc > 2) {
-        path = argv[2];
+    if (has_cli) {
+        infpath = pos_args[0];
+        if (pos_args.size() >= 2) {
+            path = pos_args[1];
+        }
     } else {
-        cout << "请输入结果保存目录（直接回车则保存到当前目录）: " << endl;
-        getline(cin, path);
+        if (!pctools::readInteractiveLine("请输入用于单木分割的TXT点云文件路径（每行 x y z intensity label）: ", infpath)) {
+            cerr << "错误: 输入文件路径为空。" << endl;
+            return 1;
+        }
+        pctools::readOptionalInteractiveLine("请输入结果保存目录（直接回车则保存到当前目录）: ", path);
     }
-    if (!path.empty() && path.back() != '/' && path.back() != '\\') {
-        path += "/";
-    }
+    path = pctools::ensureTrailingSlash(path);
 
     PointCloud<PointXYZI>::Ptr cloud = loadXYZILabelTXT(infpath);
 
@@ -581,10 +599,12 @@ int main(int argc, char* argv[]) {
         float normalized_z = pt_orig.z - context.min_z_orig;
         int ix = static_cast<int>((pt_orig.x - context.min_x) / context.chm_resolution);
         int iy = static_cast<int>((pt_orig.y - context.min_y) / context.chm_resolution);
+        if (ix == context.chm_width) ix = context.chm_width - 1;
+        if (iy == context.chm_height) iy = context.chm_height - 1;
         if (ix >= 0 && ix < context.chm_width && iy >= 0 && iy < context.chm_height) {
             topPointsMat.at<float>(iy, ix) = max(topPointsMat.at<float>(iy, ix), normalized_z);
+            numPointsMat.at<int>(iy, ix) += 1;
         }
-        numPointsMat.at<int>(iy, ix) += 1;
     }
     cout << "CHM创建完成。" << endl;
 
@@ -715,6 +735,8 @@ int main(int argc, char* argv[]) {
 
         int ix = static_cast<int>((pt_orig.x - context.min_x) / context.chm_resolution);
         int iy = static_cast<int>((pt_orig.y - context.min_y) / context.chm_resolution);
+        if (ix == context.chm_width) ix = context.chm_width - 1;
+        if (iy == context.chm_height) iy = context.chm_height - 1;
 
         if (ix >= 0 && ix < context.chm_width && iy >= 0 && iy < context.chm_height) {
             int owner_tree_id = pixel_owner.at<int>(iy, ix);
@@ -757,6 +779,7 @@ int main(int argc, char* argv[]) {
     }
     else {
         cerr << "无法打开结果文件: " << result_path << endl;
+        return 1;
     }
 
     cout << "正在保存带标签点云..." << endl;
@@ -765,10 +788,13 @@ int main(int argc, char* argv[]) {
     ofstream test(savepath_pcd);
     if (!test) {
         cerr << "Cannot write to: " << savepath_pcd << endl;
-        return -1;
+        return 1;
     }
     test.close();
-    io::savePCDFileASCII(savepath_pcd, *labeled_cloud);
+    if (io::savePCDFileASCII(savepath_pcd, *labeled_cloud) == -1) {
+        cerr << "保存带标签点云失败: " << savepath_pcd << endl;
+        return 1;
+    }
     cout << "已保存带标签点云: " << savepath_pcd << endl;
 
     Mat preview_img = Mat::zeros(context.chm_height, context.chm_width, CV_8UC3);
@@ -785,18 +811,36 @@ int main(int argc, char* argv[]) {
                 preview_img.at<Vec3b>(y, x) = Vec3b(255, 255, 255);
         }
     }
-    for (int i = 0; i < treetops_for_segmentation.size(); ++i) {
+
+    int min_dim = std::min(preview_img.cols, preview_img.rows);
+    int scale = (min_dim > 0 && min_dim < 400)
+        ? static_cast<int>(std::ceil(400.0 / static_cast<double>(min_dim)))
+        : 1;
+    Mat save_img;
+    if (scale > 1) {
+        resize(preview_img, save_img, Size(preview_img.cols * scale, preview_img.rows * scale), 0, 0, INTER_NEAREST);
+    } else {
+        save_img = preview_img.clone();
+    }
+    int marker_radius = std::max(3, 2 * scale);
+    for (size_t i = 0; i < treetops_for_segmentation.size(); ++i) {
         int cx = static_cast<int>((treetops_for_segmentation[i][0] - context.min_x) / context.chm_resolution);
         int cy = static_cast<int>((treetops_for_segmentation[i][1] - context.min_y) / context.chm_resolution);
+        if (cx == context.chm_width) cx = context.chm_width - 1;
+        if (cy == context.chm_height) cy = context.chm_height - 1;
         if (cx >= 0 && cx < context.chm_width && cy >= 0 && cy < context.chm_height) {
-            circle(preview_img, Point(cx, cy), 2.5, Scalar(255, 255, 255), -1);
+            Point center(static_cast<int>((cx + 0.5) * scale), static_cast<int>((cy + 0.5) * scale));
+            circle(save_img, center, marker_radius, Scalar(255, 255, 255), -1, LINE_AA);
         }
     }
 
     string preview_path = path + "trees_divpro_test.jpg";
-    if (!preview_img.empty()) {
-        imwrite(preview_path, preview_img);
-        cout << "已保存分割预览图: " << preview_path << endl;
+    if (!save_img.empty()) {
+        if (!imwrite(preview_path, save_img)) {
+            cerr << "保存分割预览图失败: " << preview_path << endl;
+            return 1;
+        }
+        cout << "已保存分割预览图: " << preview_path << " (" << save_img.cols << "x" << save_img.rows << ")" << endl;
     }
     else {
         cout << "预览图为空，未保存。" << endl;
