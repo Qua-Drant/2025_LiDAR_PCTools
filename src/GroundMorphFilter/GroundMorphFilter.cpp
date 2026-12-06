@@ -1,172 +1,225 @@
-﻿// GroundMorphFilter.cpp : 此文件包含 "main" 函数。程序执行将在此处开始并结束。
+﻿#include "../common/cli_utils.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+#include <ctime>
+#include <fstream>
 #include <iostream>
 #include <string>
-#include <pcl/point_types.h>
+#include <pcl/common/common.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/kdtree/kdtree_flann.h>
-#include <pcl/visualization/pcl_visualizer.h>
+#include <pcl/point_types.h>
 #include <pcl/visualization/cloud_viewer.h>
-#include <pcl/common/common.h>
+#include <pcl/visualization/pcl_visualizer.h>
 #include "morthFilter.h"
 
 using namespace std;
 using namespace pcl;
 
+namespace {
+
+bool saveCloudPCD(const string& path, const PointCloud<PointXYZ>& cloud)
+{
+	if (cloud.empty())
+	{
+		ofstream ofs(path, ios::binary);
+		if (!ofs.is_open())
+			return false;
+		ofs << "# .PCD v0.7 - Point Cloud Data file format\n"
+			<< "VERSION 0.7\n"
+			<< "FIELDS x y z\n"
+			<< "SIZE 4 4 4\n"
+			<< "TYPE F F F\n"
+			<< "COUNT 1 1 1\n"
+			<< "WIDTH 0\n"
+			<< "HEIGHT 1\n"
+			<< "VIEWPOINT 0 0 0 1 0 0 0\n"
+			<< "POINTS 0\n"
+			<< "DATA ascii\n";
+		return ofs.good();
+	}
+	return io::savePCDFile(path, cloud) != -1;
+}
+
+}  // namespace
 
 morphFilter::morphFilter(PointCloud<PointXYZ>::Ptr& pc, Params par)
 {
 	cloud = pc;
 	params = par;
 	grid_data = NULL;
-
+	rows = 0;
+	cols = 0;
 }
 
 morphFilter::~morphFilter()
 {
-	cloud->resize(0);
+	if (cloud)
+		cloud->resize(0);
 	delete[] grid_data;
 }
 
 int morphFilter::Rasterization()
 {
-	if (cloud == NULL)
+	if (cloud == NULL || cloud->empty() || params.resolution <= 0.0f)
 		return 0;
 
-	if (cloud->empty())
-		return 0;
-
-	// 获取点云的最大最小XYZ值
 	getMinMax3D(*cloud, min, max);
-	
-	//根据最大最小XY值，确定栅格化的行列数
-	rows = int((max.y - min.y) / params.resolution) + 1;//取整+1
-	cols = int((max.x - min.x) / params.resolution) + 1;//取整+1
-	cout << "The size of the raster:" << rows << " * " << cols << endl;
 
-	// 初始化网格数据
+	rows = int((max.y - min.y) / params.resolution) + 1;
+	cols = int((max.x - min.x) / params.resolution) + 1;
+	if (rows <= 0 || cols <= 0)
+		return 0;
+	cout << "The size of the raster: " << rows << " * " << cols << endl;
+
 	if (grid_data != NULL)
 		delete[] grid_data;
 	grid_data = new float[rows * cols];
 	fill_n(grid_data, rows * cols, FLT_MAX);
 
-	// 遍历点云中的每个点p,若点p的高程值小于它所落入的网格所记录的高程值
-	// 则更新对应网格中的高程值
 	for (const auto& p : cloud->points)
 	{
-		int r = (p.y - min.y) / params.resolution;
-		int c = (p.x - min.x) / params.resolution;
+		int r = std::max(0, std::min(int((p.y - min.y) / params.resolution), rows - 1));
+		int c = std::max(0, std::min(int((p.x - min.x) / params.resolution), cols - 1));
 		float v = grid_data[r * cols + c];
 		grid_data[r * cols + c] = p.z < v ? p.z : v;
 	}
 
-	// 根据邻近网格中的高程值对空洞进行填补
-	for(int r=0; r < rows; r++)
+	// 基于填洞前的原始栅格快照填补空洞，避免级联偏移
+	float* grid_snapshot = new float[rows * cols];
+	memcpy(grid_snapshot, grid_data, sizeof(float) * rows * cols);
+	for (int r = 0; r < rows; r++)
+	{
 		for (int c = 0; c < cols; c++)
 		{
-			if (grid_data[r * cols + c] == FLT_MAX)
-				grid_data[r * cols + c] = fillHole(r, c, grid_data);
+			if (grid_snapshot[r * cols + c] == FLT_MAX)
+				grid_data[r * cols + c] = fillHole(r, c, grid_snapshot);
 		}
+	}
+	delete[] grid_snapshot;
 
-		cout << "Rasterization finished!" << endl;
-		return 1;
+	cout << "Rasterization finished!" << endl;
+	return 1;
 }
 
 float morphFilter::fillHole(const int& row, const int& col, float* grid)
 {
-	int level = 1;
-	while (true)
+	const int max_level = std::max(rows, cols);
+	for (int level = 1; level <= max_level; ++level)
 	{
-		// 采用螺旋搜索方式近似获取当前空网格的临近网格
-		for (int r = row - level; r <= row + level ; r += 2 * level - 1)
-			for (int c = col - level; c <= col + level; c += 2 * level - 1)
+		float best = FLT_MAX;
+		int r_top = row - level;
+		int r_bot = row + level;
+		int c_left = col - level;
+		int c_right = col + level;
+
+		for (int c = c_left; c <= c_right; ++c)
+		{
+			if (c >= 0 && c < cols)
 			{
-				if (c >= 0 && c < cols && r >= 0 && r < rows)
-					if (grid[r * cols + c] < FLT_MAX)
-						return grid[r * cols + c];
+				if (r_top >= 0 && r_top < rows && grid[r_top * cols + c] < best)
+					best = grid[r_top * cols + c];
+				if (r_bot >= 0 && r_bot < rows && grid[r_bot * cols + c] < best)
+					best = grid[r_bot * cols + c];
 			}
-		level++;
+		}
+		for (int r = r_top + 1; r <= r_bot - 1; ++r)
+		{
+			if (r >= 0 && r < rows)
+			{
+				if (c_left >= 0 && c_left < cols && grid[r * cols + c_left] < best)
+					best = grid[r * cols + c_left];
+				if (c_right >= 0 && c_right < cols && grid[r * cols + c_right] < best)
+					best = grid[r * cols + c_right];
+			}
+		}
+		if (best < FLT_MAX)
+			return best;
 	}
+	return 0.0f;
 }
 
 int morphFilter::open(int win_size, float* grid)
 {
-	// 腐蚀
 	erosion(win_size, grid);
-	// 膨胀
 	dilation(win_size, grid);
 	return 1;
 }
 
 void morphFilter::erosion(int win_size, float* grid)
 {
-	// 创建一个临时栅格，并将腐蚀运算前的栅格数据拷贝到临时栅格中
 	float* grid_tmp = new float[rows * cols];
 	memcpy(grid_tmp, grid, sizeof(float) * rows * cols);
 
-	// 遍历栅格数据
 	for (int row = 0; row < rows; row++)
+	{
 		for (int col = 0; col < cols; col++)
 		{
-			float v = grid[row * cols + col];
-			// 对当前网格进行窗口大小为win_size的腐蚀运算
+			float v = grid_tmp[row * cols + col];
 			for (int r = row - win_size; r <= row + win_size; r++)
+			{
 				for (int c = col - win_size; c <= col + win_size; c++)
 				{
 					if (r >= 0 && r < rows && c >= 0 && c < cols)
 					{
 						float v_tmp = grid_tmp[r * cols + c];
-						if (v_tmp < v) grid[row * cols + col] = v_tmp;
+						if (v_tmp < v)
+							v = v_tmp;
 					}
 				}
+			}
+			grid[row * cols + col] = v;
 		}
+	}
 
-	// 释放临时栅格
 	delete[] grid_tmp;
 }
 
 void morphFilter::dilation(int win_size, float* grid)
 {
-	// 创建一个临时栅格，并将膨胀运算前的栅格数据拷贝到临时栅格中
 	float* grid_tmp = new float[rows * cols];
 	memcpy(grid_tmp, grid, sizeof(float) * rows * cols);
 
-	// 遍历栅格数据
 	for (int row = 0; row < rows; row++)
+	{
 		for (int col = 0; col < cols; col++)
 		{
-			float v = grid[row * cols + col];
-			// 对当前网格进行窗口大小为win_size的膨胀运算
+			float v = grid_tmp[row * cols + col];
 			for (int r = row - win_size; r <= row + win_size; r++)
+			{
 				for (int c = col - win_size; c <= col + win_size; c++)
 				{
 					if (r >= 0 && r < rows && c >= 0 && c < cols)
 					{
 						float v_tmp = grid_tmp[r * cols + c];
-						if (v_tmp > v) grid[row * cols + col] = v_tmp;
+						if (v_tmp > v)
+							v = v_tmp;
 					}
 				}
+			}
+			grid[row * cols + col] = v;
 		}
+	}
 
-	// 释放临时栅格
 	delete[] grid_tmp;
 }
 
 int morphFilter::seperatePoints(vector<int>& ground_indices, vector<int>& nonground_indices)
 {
-	// 定义一个rows * cols大小的数组，用来存储对应高程栅格的坡度值
-	// 并将其中的坡度值均初始化为1
 	float* grid_slope = new float[rows * cols];
-	fill_n(grid_slope, rows * cols, 1.0);
+	fill_n(grid_slope, rows * cols, 1.0f);
 
-	// 计算栅格中每个网格的坡度值
 	for (int row = 1; row < rows - 1; row++)
+	{
 		for (int col = 1; col < cols - 1; col++)
 		{
 			float a = grid_data[(row - 1) * cols + (col - 1)];
 			float b = grid_data[row * cols + (col - 1)];
 			float c = grid_data[(row + 1) * cols + (col - 1)];
 			float d = grid_data[(row - 1) * cols + col];
-			float e = grid_data[row * cols + col];
 			float f = grid_data[(row + 1) * cols + col];
 			float g = grid_data[(row - 1) * cols + (col + 1)];
 			float h = grid_data[row * cols + (col + 1)];
@@ -175,144 +228,217 @@ int morphFilter::seperatePoints(vector<int>& ground_indices, vector<int>& nongro
 			double dz_dx = (c + 2 * f + i - a - 2 * d - g) / (8 * params.resolution);
 			double dz_dy = (g + 2 * h + i - a - 2 * b - c) / (8 * params.resolution);
 
-			grid_slope[row * cols + col] = atan(sqrt(dz_dx * dz_dx + dz_dy * dz_dy));
+			grid_slope[row * cols + col] = static_cast<float>(atan(sqrt(dz_dx * dz_dx + dz_dy * dz_dy)));
 		}
-
-	// 遍历点云中的点p,对于点p判断它所落入的高程网格所记录的高程值之间的高差
-	// 是否小于阈值？小于则记为地面点，否则为非地面点
-	ground_indices.resize(0);
-	nonground_indices.resize(0);
-	for (int i = 0; i < cloud->size(); i++)
-	{
-		// 计算当前点所属网格
-		int row = (cloud->points[i].y - min.y) / params.resolution;
-		int col = (cloud->points[i].x - min.x) / params.resolution; 
-		
-		// 当前点与网格记录的高程之间的高程差
-		float dz = abs(cloud->points[i].z - grid_data[row * cols + col]);
-
-		// 阈值
-		float elevationThreshold = params.elevationTh + grid_slope[row * cols + col] * params.scalingFactor;
-
-		if (dz <= elevationThreshold) ground_indices.push_back(i);
-		else nonground_indices.push_back(i);
 	}
 
-	// 释放坡度栅格
-	delete[] grid_slope;
+	ground_indices.clear();
+	nonground_indices.clear();
+	for (int idx = 0; idx < static_cast<int>(cloud->size()); idx++)
+	{
+		int row = std::max(0, std::min(int((cloud->points[idx].y - min.y) / params.resolution), rows - 1));
+		int col = std::max(0, std::min(int((cloud->points[idx].x - min.x) / params.resolution), cols - 1));
 
+		float dz = std::abs(cloud->points[idx].z - grid_data[row * cols + col]);
+		float elevationThreshold = params.elevationTh + grid_slope[row * cols + col] * params.scalingFactor;
+
+		if (dz <= elevationThreshold)
+			ground_indices.push_back(idx);
+		else
+			nonground_indices.push_back(idx);
+	}
+
+	delete[] grid_slope;
 	return 1;
 }
 
 int morphFilter::doFiltering(vector<int>& ground_indices, vector<int>& nonground_indices)
 {
-	// 1. 对点云数据进行栅格化
-	Rasterization();
+	if (!Rasterization())
+		return 0;
 
-	// 2. 迭代滤波，更新高程栅格数据
-	// ① 首先定义一个临时栅格，用来存放开运算前的高程栅格数据
 	float* grid_tmp = new float[rows * cols];
-	// ② 从窗口半径为1个网格开始，对栅格进行开运算，并更新高程栅格数据，直到到达最大窗口尺寸
 	for (int win_size = 1; win_size < params.windowMax; win_size++)
 	{
-		clock_t time0 = clock(); // 记录单次迭代开始的时间
+		clock_t time0 = clock();
 		cout << "-------------------------------------" << endl;
-		cout << "Curent size of the morphology window:" << win_size << endl;
+		cout << "Current size of the morphology window: " << win_size << endl;
 
-		// 将当前高程栅格数据中的数据拷贝到临时栅格中
 		memcpy(grid_tmp, grid_data, sizeof(float) * rows * cols);
-
-		// 在grid_tmp中进行开运算
 		open(win_size, grid_tmp);
 
-		// 遍历网格，计算开运算前后的高差值，并与高差阈值作比较
-		float ele_threshold = params.resolution * win_size * params.slopeTol; // 与窗口大小相关的高差阈值
+		float ele_threshold = params.resolution * win_size * params.slopeTol;
 		for (int row = 0; row < rows; row++)
+		{
 			for (int col = 0; col < cols; col++)
 			{
 				float elevation_before = grid_data[row * cols + col];
 				float elevation_after = grid_tmp[row * cols + col];
-				// 若开运算前后的高差大于高差阈值，说明该网格为非地面点
-				// 需要将grid_data中的数据更新为开运算后的高程，否则不改变高程
-				grid_data[row * cols + col] = abs(elevation_after - elevation_before) > ele_threshold ?
-					elevation_after : elevation_before;
+				grid_data[row * cols + col] = std::abs(elevation_after - elevation_before) > ele_threshold
+					? elevation_after
+					: elevation_before;
 			}
+		}
 
-		clock_t time1 = clock(); // 记录单次迭代结束的时间
-		cout << "Iteration" << win_size << "takes time:" << (time1 - time0) / 1000.0 << "s" << endl << endl;
+		clock_t time1 = clock();
+		cout << "Iteration " << win_size << " takes time: " << (time1 - time0) / 1000.0 << "s" << endl << endl;
 	}
 
-	// 释放临时栅格
 	delete[] grid_tmp;
-
-	// 3. 分离地面点与非地面点
 	seperatePoints(ground_indices, nonground_indices);
-
 	return 1;
 }
 
-
-int main()
+// 用法：GroundMorphFilter.exe [输入PCD] [地面输出PCD] [非地面输出PCD] [resolution] [windowMax] [slopeTol] [elevationTh] [scalingFactor] [--view]
+int main(int argc, char* argv[])
 {
-	// 读取点云数据
-	cout << "Please input the path of the PCD file:" << endl;
-	string infpath;
-	cin >> infpath;
+	pctools::initConsoleUTF8();
 
-	PointCloud<PointXYZ>::Ptr cloud(new PointCloud<PointXYZ>());
-	if (io::loadPCDFile<PointXYZ>(infpath, *cloud) == -1)
+	bool show_view = false;
+	bool has_cli = (argc > 1);
+	vector<string> pos_args;
+	for (int i = 1; i < argc; ++i)
 	{
-		PCL_ERROR("Failed to load the PCD file!\n");
-		return -1;
+		string arg = pctools::trimQuotesAndSpace(argv[i]);
+		string low = pctools::toLowerASCII(arg);
+		if (low == "--view" || low == "-v")
+		{
+			show_view = true;
+		}
+		else if (low == "--help" || low == "-h")
+		{
+			cout << "Usage: GroundMorphFilter.exe [input.pcd] [ground.pcd] [nonground.pcd] "
+				 << "[resolution=2.0] [windowMax=15] [slopeTol=0.3] [elevationTh=0.5] [scalingFactor=1.05] [--view]" << endl;
+			return 0;
+		}
+		else if (!arg.empty() && arg[0] == '-')
+		{
+			cerr << "Unknown option: " << arg << endl;
+			return 1;
+		}
+		else
+		{
+			pos_args.push_back(arg);
+		}
 	}
 
-	// 设置点云滤波参数（hard coding)， 也可改为用户输入
-	Params par;
-	par.resolution = 2.0; // 栅格化的分辨率
-	par.windowMax = 15; // 形态学运算的最大窗口尺寸
-	par.slopeTol = 0.3; // 坡度容差范围
-	par.elevationTh = 0.5; // 高差阈值
-	par.scalingFactor = 1.05; // 与坡度相关的尺度因子
+	if (has_cli && (pos_args.size() < 3 || pos_args.size() > 8))
+	{
+		cerr << "Usage: GroundMorphFilter.exe <input.pcd> <ground.pcd> <nonground.pcd> "
+			 << "[resolution] [windowMax] [slopeTol] [elevationTh] [scalingFactor] [--view]" << endl;
+		return 1;
+	}
 
-	// 进行SMRF地面滤波
+	Params par;
+	par.resolution = 2.0f;
+	par.windowMax = 15;
+	par.slopeTol = 0.3f;
+	par.elevationTh = 0.5f;
+	par.scalingFactor = 1.05f;
+
+	string infpath;
+	string outfpath1;
+	string outfpath2;
+	if (has_cli)
+	{
+		infpath = pos_args[0];
+		outfpath1 = pos_args[1];
+		outfpath2 = pos_args[2];
+		if (pos_args.size() >= 4 && (!pctools::parseNumber(pos_args[3], par.resolution) || par.resolution <= 0.0f))
+		{
+			cerr << "Invalid resolution: " << pos_args[3] << endl;
+			return 1;
+		}
+		if (pos_args.size() >= 5 && (!pctools::parseNumber(pos_args[4], par.windowMax) || par.windowMax < 1))
+		{
+			cerr << "Invalid windowMax: " << pos_args[4] << endl;
+			return 1;
+		}
+		if (pos_args.size() >= 6 && (!pctools::parseNumber(pos_args[5], par.slopeTol) || par.slopeTol < 0.0f))
+		{
+			cerr << "Invalid slopeTol: " << pos_args[5] << endl;
+			return 1;
+		}
+		if (pos_args.size() >= 7 && (!pctools::parseNumber(pos_args[6], par.elevationTh) || par.elevationTh < 0.0f))
+		{
+			cerr << "Invalid elevationTh: " << pos_args[6] << endl;
+			return 1;
+		}
+		if (pos_args.size() >= 8 && (!pctools::parseNumber(pos_args[7], par.scalingFactor) || par.scalingFactor < 0.0f))
+		{
+			cerr << "Invalid scalingFactor: " << pos_args[7] << endl;
+			return 1;
+		}
+	}
+	else
+	{
+		if (!pctools::readInteractiveLine("Please input the path of the PCD file:", infpath))
+		{
+			cerr << "Error: empty input PCD path." << endl;
+			return 1;
+		}
+	}
+
+	PointCloud<PointXYZ>::Ptr cloud(new PointCloud<PointXYZ>());
+	if (io::loadPCDFile<PointXYZ>(infpath, *cloud) == -1 || cloud->empty())
+	{
+		PCL_ERROR("Failed to load the PCD file or point cloud is empty!\n");
+		return 1;
+	}
+
+	PointCloud<PointXYZ>::Ptr cloud_backup(new PointCloud<PointXYZ>(*cloud));
 	vector<int> ground_indices, nonground_indices;
 	morphFilter filter(cloud, par);
-	filter.doFiltering(ground_indices, nonground_indices);
+	if (!filter.doFiltering(ground_indices, nonground_indices))
+	{
+		cerr << "Error: morphological filtering failed." << endl;
+		return 1;
+	}
 
-	//保存滤波结果
 	PointCloud<PointXYZ>::Ptr ground_cloud(new PointCloud<PointXYZ>());
 	PointCloud<PointXYZ>::Ptr nonground_cloud(new PointCloud<PointXYZ>());
-	copyPointCloud(*cloud, ground_indices, *ground_cloud);
-	copyPointCloud(*cloud, nonground_indices, *nonground_cloud);
+	copyPointCloud(*cloud_backup, ground_indices, *ground_cloud);
+	copyPointCloud(*cloud_backup, nonground_indices, *nonground_cloud);
 
-	cout << "Please input the path to save the ground points as PCD files:" << endl;
-	string outfpath1;
-	cin >> outfpath1;
-	io::savePCDFile(outfpath1, *ground_cloud);
-
-	cout << "Please input the path to save the non-ground points as PCD files:" << endl;
-	string outfpath2;
-	cin >> outfpath2;
-	io::savePCDFile(outfpath2, *nonground_cloud);
-
-	// 可视化
-	cout << "Visulization? y(yes) or n(no):" << endl;
-	char tag;
-	cin >> tag;
-	if (tag == 'y')
+	if (!has_cli)
 	{
-		boost::shared_ptr<visualization::PCLVisualizer> viewer(new visualization::PCLVisualizer("cloud Viewerl"));
+		if (!pctools::readInteractiveLine("Please input the path to save the ground points as PCD files:", outfpath1) ||
+			!pctools::readInteractiveLine("Please input the path to save the non-ground points as PCD files:", outfpath2))
+		{
+			cerr << "Error: empty output PCD path." << endl;
+			return 1;
+		}
+	}
+
+	if (!saveCloudPCD(outfpath1, *ground_cloud) || !saveCloudPCD(outfpath2, *nonground_cloud))
+	{
+		cerr << "Error: failed to save ground/non-ground PCD files." << endl;
+		return 1;
+	}
+
+	if (!has_cli)
+	{
+		if (!pctools::readInteractiveYesNo("Visualization? y(yes) or n(no):", show_view))
+		{
+			cerr << "Error: invalid visualization option." << endl;
+			return 1;
+		}
+	}
+
+	if (show_view)
+	{
+		boost::shared_ptr<visualization::PCLVisualizer> viewer(new visualization::PCLVisualizer("Cloud Viewer"));
 		viewer->setBackgroundColor(0.5, 1.0, 1.0);
-		visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color1 (ground_cloud, 0, 0, 255);//蓝色显示地面点
+		visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color1(ground_cloud, 0, 0, 255);
 		viewer->addPointCloud(ground_cloud, cloud_color1, "PointCloud1");
-		visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color2 (nonground_cloud,255,0,0);//红色显示非地面点
+		visualization::PointCloudColorHandlerCustom<PointXYZ> cloud_color2(nonground_cloud, 255, 0, 0);
 		viewer->addPointCloud(nonground_cloud, cloud_color2, "PointCloud2");
 		viewer->setPointCloudRenderingProperties(visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud1");
 		viewer->setPointCloudRenderingProperties(visualization::PCL_VISUALIZER_POINT_SIZE, 2, "PointCloud2");
 		viewer->addCoordinateSystem();
 		viewer->spin();
-	} 
+	}
 
 	cout << "The filtering is finished!" << endl;
-	return 1;
+	return 0;
 }
