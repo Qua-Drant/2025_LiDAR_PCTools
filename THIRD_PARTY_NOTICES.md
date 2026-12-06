@@ -15,6 +15,11 @@
 | LASlib（LAStools） | 221128 | LGPL-2.1 | `inc/las`、`lib/LASlib*`、`bin/LASlib*` | https://github.com/LAStools/LAStools |
 | LASzip | 3.4.3 | LGPL-2.1 | `inc/las/laszip*`、`lib/laszip64*` | https://github.com/LASzip/LASzip |
 
+## Boost 补回的头文件
+
+`inc/boost/` 下以下 5 个目录共 22 个头文件，于 2026-12-06 从 Boost 官方仓库 boostorg 各子库的 `boost-1.69.0` 标签原样取回补入（此前被 `.gitignore` 误忽略），同样适用 Boost Software License 1.0：
+`preprocessor/debug/`、`spirit/home/classic/debug/`（含 `impl/`）、`bimap/detail/debug/`、`thread/win32/`、`predef/hardware/simd/arm/`。
+
 ## LGPL 组件说明（LASlib、LASzip）
 
 LASlib 和 LASzip 以 LGPL-2.1 发布。本仓库以 DLL（`bin/LASlib*.dll`）和库文件形式分发它们的未修改版本，源码可从上表官方地址获取。使用者可以用自己编译的同版本或兼容版本替换这些库文件。
