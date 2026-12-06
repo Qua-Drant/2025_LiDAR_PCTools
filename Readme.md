@@ -145,8 +145,8 @@ F-score = 2 × Precision × Recall / (Precision + Recall)
 ```
 2. 单木分割
 ```
-# 运行 bin/SingleTreeSegmentation.exe
-# 注意：输入路径目前写死在 SingleTimberDivision.cpp 的 main() 开头（path 和 infpath），需先改成自己的路径并重新编译；结果也保存在该目录
+# 运行 bin/SingleTreeSegmentation.exe [输入TXT点云] [输出目录]
+# 不带参数时按提示输入；输出目录直接回车则保存到当前目录
 # 输入点云TXT文件路径（格式：x y z intensity label）
 # 程序自动进行树干检测和冠层分割
 # 输出结果包括：
