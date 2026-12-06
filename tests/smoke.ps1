@@ -2,7 +2,8 @@ param(
     [string]$BinDir = "",
     [string]$ExeSuffix = "",
     [int]$TimeoutSec = 60,
-    [string]$WorkDir = ""
+    [string]$WorkDir = "",
+    [switch]$Standalone
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,7 +24,11 @@ $OutDir = Join-Path $WorkDir "out"
 $SpaceDir = Join-Path $WorkDir "dir with space"
 New-Item -ItemType Directory -Force -Path $DataDir, $OutDir, $SpaceDir | Out-Null
 
-$env:PATH = "$BinDir;$DllDir;$env:PATH"
+if ($Standalone) {
+    $env:PATH = "$BinDir;$env:PATH"
+} else {
+    $env:PATH = "$BinDir;$DllDir;$env:PATH"
+}
 
 $MakeScript = Join-Path $RepoRoot "tools\make_synthetic.py"
 & python $MakeScript $DataDir
@@ -136,12 +141,18 @@ $rIoPipe = Invoke-Exe "IOandVisualization" @() -StdinText $ioStdin
 $pipeCount = if (Test-Path $txtPipe) { (Get-Content $txtPipe).Count } else { 0 }
 Record-Check "IOandVisualization interactive pipe (with spaces)" ((-not $rIoPipe.TimedOut) -and $rIoPipe.ExitCode -eq 0 -and $pipeCount -eq 12400) "rc=$($rIoPipe.ExitCode), lines=$pipeCount"
 
-Write-Host "=== 2. GroundMorphFilter (CLI) ==="
+Write-Host "=== 2. GroundMorphFilter (CLI + stepped platform extremum) ==="
 $forestPcd = Join-Path $DataDir "forest.pcd"
 $groundPcd = Join-Path $OutDir "ground.pcd"
 $nongroundPcd = Join-Path $OutDir "nonground.pcd"
 $rGmf = Invoke-Exe "GroundMorphFilter" @($forestPcd, $groundPcd, $nongroundPcd)
 Record-Check "GroundMorphFilter CLI exit 0" ((-not $rGmf.TimedOut) -and $rGmf.ExitCode -eq 0 -and (Test-Path $groundPcd) -and (Test-Path $nongroundPcd)) "rc=$($rGmf.ExitCode)"
+
+$platPcd = Join-Path $DataDir "platform_ground.pcd"
+$platGroundPcd = Join-Path $OutDir "plat_ground.pcd"
+$platNongroundPcd = Join-Path $OutDir "plat_nonground.pcd"
+$rGmfPlat = Invoke-Exe "GroundMorphFilter" @($platPcd, $platGroundPcd, $platNongroundPcd)
+Record-Check "GroundMorphFilter CLI stepped platform" ((-not $rGmfPlat.TimedOut) -and $rGmfPlat.ExitCode -eq 0 -and (Test-Path $platGroundPcd) -and (Test-Path $platNongroundPcd)) "rc=$($rGmfPlat.ExitCode)"
 
 Write-Host "=== 3. NoiseFilter (CLI float mult + radius search + interactive fallback) ==="
 $noisyPcd = Join-Path $DataDir "forest_noisy.pcd"
@@ -273,6 +284,17 @@ if g_rows is not None and ng_rows is not None:
 else:
     check("Quant: GroundMorphFilter partition", False, "missing output PCD")
 
+# (a2) GroundMorphFilter unoccluded stepped-platform separation (locks v = v_tmp extremum bug)
+pg_rows = read_pcd_ascii(os.path.join(out_dir, "plat_ground.pcd"))
+png_rows = read_pcd_ascii(os.path.join(out_dir, "plat_nonground.pcd"))
+if pg_rows is not None and png_rows is not None and len(pg_rows) > 0:
+    max_pgz = max(r[2] for r in pg_rows)
+    check("Quant: GroundMorphFilter stepped platform (v=v_tmp)",
+          len(pg_rows) == 1392 and len(png_rows) == 289 and max_pgz < 0.05,
+          f"ground={len(pg_rows)}, nonground={len(png_rows)}, max_gz={max_pgz:.3f}")
+else:
+    check("Quant: GroundMorphFilter stepped platform (v=v_tmp)", False, "missing plat output PCD")
+
 # (b) NoiseFilter removes all 60 high-altitude outliers (z >= 18)
 nf_rows = read_pcd_ascii(os.path.join(out_dir, "denoised_knn.pcd"))
 if nf_rows is not None and len(nf_rows) > 0:
@@ -360,7 +382,13 @@ print(json.dumps(checks, ensure_ascii=False))
 '@
 [System.IO.File]::WriteAllText($VerifyPy, $pyCode, (New-Object System.Text.UTF8Encoding($false)))
 $quantJson = & python $VerifyPy $DataDir $OutDir
-$quantResults = $quantJson | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) {
+    throw "verify_metrics.py failed with exit code $LASTEXITCODE"
+}
+$quantResults = @($quantJson | ConvertFrom-Json)
+if ($quantResults.Count -ne 8) {
+    throw "Expected 8 quantitative assertions from verify_metrics.py, got $($quantResults.Count)"
+}
 foreach ($q in $quantResults) {
     Record-Check $q.name ([bool]$q.ok) $q.detail
 }

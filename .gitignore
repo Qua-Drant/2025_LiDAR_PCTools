@@ -38,3 +38,12 @@
 *.log
 *.tmp
 *.temp
+
+# bin/ 仅保留第三方运行库 DLL，本地编译产出的 exe 及链接副产物通过 GitHub Release 分发，不入库
+/bin/*.exe
+/bin/*.exp
+/bin/*.lib
+/bin/*.ilk
+/bin/*.pdb
+/*.zip
+/*.sha256

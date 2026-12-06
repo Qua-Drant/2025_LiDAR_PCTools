@@ -1,7 +1,7 @@
 # 第三方组件声明
 
-本仓库自身代码（`src/`、`inc/NormalCal.h`、两个 `.props` 属性表）以 [MIT License](LICENSE) 发布。
-`inc/`、`lib/`、`bin/` 中随仓库分发的第三方头文件、库和 DLL 不属于 MIT 授权范围，各自适用下表所列的许可证。版本号取自仓库内的头文件或库文件名；许可证全文以各项目官方发布为准。
+本仓库自身代码（`src/`、`inc/NormalCal.h`、`tools/`、`tests/` 及两个 `.props` 属性表）以 [MIT License](LICENSE) 发布。
+`inc/`、`lib/`、`bin/` 及 GitHub Release 压缩包中随附分发的第三方头文件、导入库和动态链接库（DLL）不属于 MIT 授权范围，各自适用下表所列的许可证。版本号取自仓库内的头文件或库文件名；许可证全文以各项目官方发布为准。
 
 | 组件 | 版本 | 许可证 | 仓库内位置 | 官方地址 |
 |---|---|---|---|---|
@@ -20,9 +20,12 @@
 `inc/boost/` 下以下 5 个目录共 22 个头文件，于 2026-12-06 从 Boost 官方仓库 boostorg 各子库的 `boost-1.69.0` 标签原样取回补入（此前被 `.gitignore` 误忽略），同样适用 Boost Software License 1.0：
 `preprocessor/debug/`、`spirit/home/classic/debug/`（含 `impl/`）、`bimap/detail/debug/`、`thread/win32/`、`predef/hardware/simd/arm/`。
 
-## LGPL 组件说明（LASlib、LASzip）
+## LGPL-2.1 动态链接声明（LASlib、LASzip）
 
-LASlib 和 LASzip 以 LGPL-2.1 发布。本仓库以 DLL（`bin/LASlib*.dll`）和库文件形式分发它们的未修改版本，源码可从上表官方地址获取。使用者可以用自己编译的同版本或兼容版本替换这些库文件。
+LASlib 与 LASzip 以 **GNU Lesser General Public License v2.1（LGPL-2.1）** 授权发布（许可证全文见 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html ）。
+
+1. **未修改动态链接**：本仓库 `bin/` 目录及 GitHub Release 二进制分发包（`2025_LiDAR_PCTools-*-win-x64.zip`）仅以未修改的动态链接库形式（`LASlib.dll`，调试环境另含 `LASlib-debug.dll`）供 `IOandVisualization.exe` 动态加载调用，未对 LASlib / LASzip 源码作任何修改，并随包附带 `LICENSE` 与本 `THIRD_PARTY_NOTICES.md`。
+2. **源码获取与自由替换**：LASlib 与 LASzip 的完整源代码可从上表官方仓库（https://github.com/LAStools/LAStools 与 https://github.com/LASzip/LASzip ）免费获取；使用者可随时使用自行编译的同版本或 ABI 兼容版本 `LASlib.dll` 直接替换程序同目录下的同名动态库。
 
 ## VTK 内置的第三方组件
 

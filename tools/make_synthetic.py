@@ -124,6 +124,21 @@ def generate_all(out_dir: str) -> None:
     write_pcd_xyz(os.path.join(out_dir, "forest.pcd"), forest_pts)
     write_las12_format0(os.path.join(out_dir, "forest.las"), forest_pts, forest_inten)
 
+    # 1b. 无地面点遮挡的阶梯矮台场景（专门锁死 GroundMorphFilter 腐蚀/膨胀 v = v_tmp 极值更新回归）：
+    #     [6, 14] x [6, 14] 区域无 z=0 地面点，中心 [6, 11.5]^2 为 z=2.50m，东南侧阶梯裙边为 z=1.80m；
+    #     若漏写 v = v_tmp，窗口扫描末尾的 1.80m 邻格会覆盖 0.0m 极小值，导致矮台点误判为地面点。
+    plat_pts: List[Point3] = []
+    for iy in range(41):
+        py = iy * 0.5
+        for ix in range(41):
+            px = ix * 0.5
+            if 6.0 <= px <= 14.0 and 6.0 <= py <= 14.0:
+                pz = 2.50 if (px <= 11.5 and py <= 11.5) else 1.80
+            else:
+                pz = 0.0
+            plat_pts.append((px, py, pz))
+    write_pcd_xyz(os.path.join(out_dir, "platform_ground.pcd"), plat_pts)
+
     # 附加高空离群噪声点（z >= 18 m）
     noisy_pts = list(forest_pts)
     for _ in range(60):
