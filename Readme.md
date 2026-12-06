@@ -130,6 +130,21 @@ F-score = 2 × Precision × Recall / (Precision + Recall)
 
 补法：从 Boost 1.69.0 官方源码（<https://archives.boost.io/release/1.69.0/source/>，或 GitHub boostorg 各子库的 `boost-1.69.0` 标签）中把上面 5 个目录复制到 `inc/boost/` 对应位置。这些目录被 `.gitignore` 忽略，复制后不会出现在 `git status` 中。
 
+## 只下载部分内容
+完整克隆约 150 MB（大部分是 `bin/`、`lib/`、`inc/` 里的第三方库及其历史）。可以按需少下：
+
+- 只要最新版本、不要历史：
+  ```
+  git clone --depth 1 https://github.com/Qua-Drant/2025_LiDAR_PCTools.git
+  ```
+- 只看源码（自己已装好 PCL 等依赖，不用仓库自带的库）：
+  ```
+  git clone --depth 1 --filter=blob:none --sparse https://github.com/Qua-Drant/2025_LiDAR_PCTools.git
+  cd 2025_LiDAR_PCTools
+  git sparse-checkout set src
+  ```
+  这时需要自行修改两个 `.props` 属性表里的包含目录和库目录。
+
 ## 使用说明
 1. 点云格式转换
 ```
