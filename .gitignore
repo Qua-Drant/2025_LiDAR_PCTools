@@ -10,19 +10,29 @@
 
 .vs/
 
-[Rr]elease/
-[Dd]ebug/
-x64/
-ARM/
-ARM64/
-Win32/
-ipch/
-
-[Oo]bj/
-[Oo]bjd/
-build/
-
-packages/
+# 构建目录只在仓库根和 src/ 下忽略，避免误伤 inc/ 里同名的第三方头文件目录
+/[Rr]elease/
+/src/**/[Rr]elease/
+/[Dd]ebug/
+/src/**/[Dd]ebug/
+/x64/
+/src/**/x64/
+/ARM/
+/src/**/ARM/
+/ARM64/
+/src/**/ARM64/
+/Win32/
+/src/**/Win32/
+/ipch/
+/src/**/ipch/
+/[Oo]bj/
+/src/**/[Oo]bj/
+/[Oo]bjd/
+/src/**/[Oo]bjd/
+/build/
+/src/**/build/
+/packages/
+/src/**/packages/
 *.nupkg
 
 *.log

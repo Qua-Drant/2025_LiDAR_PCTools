@@ -527,24 +527,31 @@ PointCloud<PointXYZI>::Ptr loadXYZILabelTXT(const string& filename) {
     return cloud;
 }
 
-int main() {
+// 用法：SingleTreeSegmentation.exe [输入TXT点云] [输出目录]
+// 未给参数时按提示输入。输入TXT每行为 x y z intensity label。
+int main(int argc, char* argv[]) {
     ProcessingContext context;
-    string path = "D:/Experiments_2025_spring/2025LiDAR/CourseWorkData/Origin/";
 
-    string infpath = path + "Z9_training.txt"; // 请修改为你的路径
-    // cout << "请输入用于单木分割的TXT点云文件路径: ";
-    // cin >> infpath;
+    string infpath;
+    if (argc > 1) {
+        infpath = argv[1];
+    } else {
+        cout << "请输入用于单木分割的TXT点云文件路径（每行 x y z intensity label）: " << endl;
+        getline(cin, infpath);
+    }
+
+    string path;
+    if (argc > 2) {
+        path = argv[2];
+    } else {
+        cout << "请输入结果保存目录（直接回车则保存到当前目录）: " << endl;
+        getline(cin, path);
+    }
+    if (!path.empty() && path.back() != '/' && path.back() != '\\') {
+        path += "/";
+    }
+
     PointCloud<PointXYZI>::Ptr cloud = loadXYZILabelTXT(infpath);
-
-    //string infpath = path + "trees.pcd";
-    //PointCloud<PointXYZI>::Ptr cloud(new PointCloud<PointXYZI>);
-    //cout << "正在读取点云..." << endl;
-    //if (io::loadPCDFile<PointXYZI>(infpath, *cloud) == -1)
-    //{
-    //    PCL_ERROR("读取点云失败\n");
-    //    return (-1);
-    //}
-    
 
     if (cloud->empty()) {
         PCL_ERROR("加载的点云为空，程序退出。\n");
