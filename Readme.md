@@ -100,7 +100,7 @@ F-score = 2 × Precision × Recall / (Precision + Recall)
 │   ├── NormalCalculation/
 │   ├── PCRegistration/
 │   ├── Segmentation/
-│   ├── SingleTreeSegmentation/      # 只编译 SingleTimberDivision.cpp
+│   ├── SingleTreeSegmentation/      # SingleTimberDivision.cpp
 │   └── TreeDetectionEvaluation/
 ├── inc/                             # 第三方头文件
 ├── lib/                             # 第三方库
