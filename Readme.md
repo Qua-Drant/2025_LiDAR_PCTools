@@ -108,6 +108,28 @@ F-score = 2 × Precision × Recall / (Precision + Recall)
 └── myproperty_*_x64.props           # 属性表
 ```
 
+## 编译步骤
+1. 先补齐缺失的 Boost 头文件（见下方「已知问题」），否则编译会报 `C1083: 无法打开包括文件: “boost/preprocessor/debug/error.hpp”`。
+2. 用 Visual Studio 打开 `src/src.sln`，平台选 **x64**，配置选 Release 或 Debug，「生成解决方案」。
+   或在「Developer PowerShell for VS」中运行：
+   ```
+   MSBuild src/src.sln /m /p:Configuration=Release /p:Platform=x64
+   ```
+3. exe 输出到 `bin/`（Release 为 `<模块>.exe`，Debug 为 `<模块>-gd.exe`），DLL 已在同一目录，可直接运行。
+
+2026-12-06 用 Visual Studio 18 Community（MSBuild，v143 / MSVC 14.44）实测：补齐头文件后 Release x64、Debug x64 两种配置 8 个项目全部编译通过；不补则 8 个项目全部失败。Win32 配置没有对应的库，不可用。
+
+### 已知问题：仓库缺 22 个 Boost 1.69 头文件
+`.gitignore` 里为 VS 生成目录写的 `[Dd]ebug/`、`Win32/`、`ARM/` 规则不限位置，提交时把 `inc/boost` 下同名目录里的头文件也忽略掉了，共 5 个目录、22 个文件：
+
+- `boost/preprocessor/debug/`（assert.hpp、error.hpp、line.hpp）
+- `boost/spirit/home/classic/debug/`（含 `impl/`，共 6 个文件）
+- `boost/bimap/detail/debug/`（static_error.hpp）
+- `boost/thread/win32/`（12 个文件）
+- `boost/predef/hardware/simd/arm/`（versions.h）
+
+补法：从 Boost 1.69.0 官方源码（<https://archives.boost.io/release/1.69.0/source/>，或 GitHub boostorg 各子库的 `boost-1.69.0` 标签）中把上面 5 个目录复制到 `inc/boost/` 对应位置。这些目录被 `.gitignore` 忽略，复制后不会出现在 `git status` 中。
+
 ## 使用说明
 1. 点云格式转换
 ```
