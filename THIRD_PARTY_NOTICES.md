@@ -1,7 +1,7 @@
 # 第三方组件声明
 
-本仓库自身代码（`src/`、`inc/NormalCal.h`、`tools/`、`tests/` 及两个 `.props` 属性表）以 [MIT License](LICENSE) 发布。
-`inc/`、`lib/`、`bin/` 及 GitHub Release 压缩包中随附分发的第三方头文件、导入库和动态链接库（DLL）不属于 MIT 授权范围，各自适用下表所列的许可证。版本号取自仓库内的头文件或库文件名；许可证全文以各项目官方发布为准。
+本仓库自身代码（`src/`、`inc/NormalCal.h`、`tools/`、`tests/` 及两个 `.props` 属性表）以源码可见（source-available）许可协议 [MITNC-1.0（MIT + NO CLAUDE License）](LICENSE) 发布。
+`inc/`、`lib/`、`bin/` 及 GitHub Release 压缩包中随附分发的第三方头文件、导入库和动态链接库（DLL）不属于 MITNC-1.0 授权范围，各自适用下表所列的许可证。版本号取自仓库内的头文件或库文件名；许可证全文以各项目官方发布为准。
 
 | 组件 | 版本 | 许可证 | 仓库内位置 | 官方地址 |
 |---|---|---|---|---|
