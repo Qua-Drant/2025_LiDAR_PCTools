@@ -1,7 +1,7 @@
 # 激光雷达点云处理与单木分割系统（2025_LiDAR_PCTools）
 
 [![Windows CI](https://github.com/Qua-Drant/2025_LiDAR_PCTools/actions/workflows/build.yml/badge.svg)](https://github.com/Qua-Drant/2025_LiDAR_PCTools/actions/workflows/build.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 
 基于 **PCL（Point Cloud Library）**、**Eigen**、**OpenCV** 与 **LASlib** 构建的 Windows x64 激光雷达点云处理工具集，面向林业激光雷达数据处理与单木参数提取，提供格式转换、渐进形态学地面滤波、统计去噪、法向量与协方差特征解算、平面/区域生长分割、粗精配准、单木分割（CHM + 杆状物树干提取 + 三点稳健胸径拟合）以及点级/对象级精度评估共 **8 个独立命令行与交互双模工具**。
 
@@ -181,9 +181,9 @@ git sparse-checkout set src inc/NormalCal.h myproperty_release_x64.props myprope
 ├── tests/                       # smoke.ps1（33 项端到端冒烟与定量回归测试）
 ├── docs/img/                    # 实测效果图
 ├── myproperty_*_x64.props       # Visual Studio x64 属性表
-├── LICENSE                      # 本仓库自有代码许可证（MIT License）
+├── LICENSE                      # 本仓库自有代码许可证（MITNC-1.0 / MIT + NO CLAUDE License）
 └── THIRD_PARTY_NOTICES.md       # 随附第三方组件及 LASlib LGPL-2.1 动态链接声明
 ```
 
-- 本仓库自有代码采用 [MIT License](LICENSE) 授权。
+- 本仓库自有代码采用源码可见（source-available）许可协议 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 授权（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）。
 - 随仓及 Release 压缩包分发的第三方库（PCL、Boost、Eigen、VTK、OpenCV、FLANN、LZ4、LASlib/LASzip）各自遵循其开源许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
